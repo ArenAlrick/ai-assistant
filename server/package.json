@@ -1,0 +1,7 @@
+{
+  "name": "@ai-assistant/server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Always-on assistant service. Runs TypeScript directly on Node 24 (type stripping), no build step, no runtime dependencies."
+}

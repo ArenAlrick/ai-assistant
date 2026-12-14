@@ -1,0 +1,26 @@
+{
+  "name": "ai-assistant",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "setup": "./setup.sh",
+    "start": "node scripts/build-server.mjs && node server/dist/main.js",
+    "dev": "node --watch server/src/main.ts",
+    "build": "npm run build -w web && node scripts/build-server.mjs",
+    "test": "node --test \"server/test/**/*.test.ts\"",
+    "check": "tsc -p server && npm run check -w web",
+    "validate-skills": "node skills/skill-creator/scripts/validate-skill.ts skills/*/"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "^6"
+  }
+}
