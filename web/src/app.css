@@ -1,0 +1,134 @@
+/* Colors come from the "Province of the south of France" wallpaper:
+   sky teal #6BA1A7, cream #DACFB9, charcoal #2C282C, forest #405542,
+   mustard #D7B14D, olive #ACAA60, burnt red #AF4931, maroon #4C2D2A. */
+:root {
+	--font: 'Inter', system-ui, -apple-system, 'Segoe UI', Ubuntu, Cantarell, sans-serif;
+	--radius: 14px;
+	--radius-sm: 9px;
+	--gap: 1rem;
+	--pad: 1.25rem;
+	--text-size: 16px;
+	--shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.06);
+}
+[data-density='compact'] {
+	--gap: 0.6rem;
+	--pad: 0.8rem;
+	--text-size: 14.5px;
+	--radius: 10px;
+}
+
+[data-theme='light'] {
+	--bg: #f4efe3;
+	--surface: #fbf8f1;
+	--surface-2: #efe8d8;
+	--text: #2c282c;
+	--muted: #6b655e;
+	--border: #ddd3be;
+	--warm: #b48a1e;
+	--warm-soft: #f3e6bd;
+	--danger: #a8432c;
+	--ok: #4d6a52;
+	--chip: #e7dfcc;
+}
+[data-theme='dark'] {
+	--bg: #1e1c1f;
+	--surface: #29262a;
+	--surface-2: #343035;
+	--text: #ede6d6;
+	--muted: #a9a194;
+	--border: #423d42;
+	--warm: #d7b14d;
+	--warm-soft: #3d3420;
+	--danger: #d6714f;
+	--ok: #8fae90;
+	--chip: #3a353a;
+	--shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
+}
+
+/* Accent palettes */
+[data-theme='light'][data-palette='provence'] { --accent: #3f7f87; --accent-text: #fff; --accent-soft: #d6e6e7; }
+[data-theme='dark'][data-palette='provence'] { --accent: #6ba1a7; --accent-text: #10262a; --accent-soft: #2b3e41; }
+[data-theme='light'][data-palette='harvest'] { --accent: #af4931; --accent-text: #fff; --accent-soft: #f2d9cf; }
+[data-theme='dark'][data-palette='harvest'] { --accent: #e07e3c; --accent-text: #2a1308; --accent-soft: #4a2d20; }
+[data-theme='light'][data-palette='meadow'] { --accent: #405542; --accent-text: #fff; --accent-soft: #dbe4d5; }
+[data-theme='dark'][data-palette='meadow'] { --accent: #8fae90; --accent-text: #142016; --accent-soft: #2f3b30; }
+
+* { box-sizing: border-box; }
+html { font-size: var(--text-size); }
+body {
+	margin: 0;
+	font-family: var(--font);
+	background: var(--bg);
+	color: var(--text);
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.25; margin: 0 0 0.5em; }
+h1 { font-size: 1.6rem; }
+h2 { font-size: 1.2rem; }
+h3 { font-size: 1.02rem; }
+p { margin: 0 0 0.75em; }
+
+button, .btn {
+	font: inherit;
+	border: 1px solid var(--border);
+	background: var(--surface);
+	color: var(--text);
+	border-radius: var(--radius-sm);
+	padding: 0.45em 0.9em;
+	cursor: pointer;
+	text-decoration: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4em;
+}
+button:hover, .btn:hover { background: var(--surface-2); }
+button.primary, .btn.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+button.primary:hover { filter: brightness(1.06); }
+button.ghost { background: transparent; border-color: transparent; }
+button.danger { color: var(--danger); }
+button:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+input, textarea, select {
+	font: inherit;
+	color: var(--text);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	padding: 0.5em 0.7em;
+	width: 100%;
+}
+textarea { resize: vertical; }
+label { display: block; font-weight: 600; margin-bottom: 0.25em; }
+
+.page { max-width: 1100px; margin: 0 auto; padding: var(--pad); }
+.card {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: var(--pad);
+	box-shadow: var(--shadow);
+}
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.stack { display: flex; flex-direction: column; gap: var(--gap); }
+.row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+	background: var(--chip);
+	border-radius: 999px;
+	padding: 0.15em 0.65em;
+	font-size: 0.82rem;
+}
+.chip.accent { background: var(--accent-soft); }
+.chip.warm { background: var(--warm-soft); }
+.empty { color: var(--muted); padding: 1.5rem; text-align: center; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

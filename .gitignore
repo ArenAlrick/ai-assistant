@@ -1,0 +1,10 @@
+node_modules/
+web/build/
+web/.svelte-kit/
+*.db
+*.db-wal
+*.db-shm
+.env
+# Personal data never lives in the repo: it is in ~/.config/ai-assistant and ~/.local/share/ai-assistant
+profile.json
+server/dist/

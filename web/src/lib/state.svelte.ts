@@ -1,0 +1,86 @@
+// App-wide reactive state, kept fresh by server events.
+import { api, subscribe } from './api.ts';
+
+export type Nudge = { id: number; key: string; kind: string; ref: string | null; title: string; body: string; priority: number; dueAt: string; status: string };
+export type Field = { path: string; label: string; type: string; help?: string; options?: { value: string; label: string }[]; min?: number; max?: number };
+export type Section = { id: string; title: string; description: string; fields: Field[] };
+
+export const app = $state({
+	ready: false,
+	offline: false,
+	settings: null as any,
+	schema: [] as Section[],
+	nudges: [] as Nudge[],
+	grocery: [] as { id: number; text: string; done: number }[],
+	usage: null as null | { costUsd: number; capUsd: number; percent: number; calls: number },
+	connectors: [] as { id: string; name: string; connected: boolean }[],
+	toasts: [] as { id: number; text: string; undo?: () => void }[],
+	isAppWindow: false,
+	memoryVersion: 0,
+	plansVersion: 0,
+	mealsVersion: 0
+});
+
+let toastId = 0;
+export function toast(text: string, undo?: () => void, ms = 6000) {
+	const id = ++toastId;
+	app.toasts.push({ id, text, undo });
+	setTimeout(() => (app.toasts = app.toasts.filter((t) => t.id !== id)), ms);
+}
+
+export function applyAppearance() {
+	const a = app.settings?.appearance;
+	if (!a) return;
+	localStorage.setItem('appearance', JSON.stringify(a));
+	const dark = a.theme === 'dark' || (a.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+	const el = document.documentElement;
+	el.dataset.theme = dark ? 'dark' : 'light';
+	el.dataset.palette = a.palette;
+	el.dataset.density = a.density;
+	el.style.fontSize = `calc(var(--text-size) * ${(a.textScale ?? 100) / 100})`;
+	document.title = app.settings.general.assistantName || 'Assistant';
+}
+
+export async function updateSettings(changes: Record<string, unknown>) {
+	const r = await api.patch('/api/settings', { changes });
+	app.settings = r.settings;
+	applyAppearance();
+}
+
+export async function refreshNudges() {
+	app.nudges = (await api.get('/api/nudges')).active;
+}
+
+export async function boot() {
+	const params = new URLSearchParams(location.search);
+	if (params.get('app') === '1') sessionStorage.setItem('appWindow', '1');
+	app.isAppWindow = sessionStorage.getItem('appWindow') === '1' || matchMedia('(display-mode: standalone)').matches;
+	try {
+		const b = await api.get('/api/bootstrap');
+		Object.assign(app, { settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, ready: true });
+		applyAppearance();
+	} catch {
+		app.offline = true;
+		setTimeout(boot, 3000);
+		return;
+	}
+	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
+	subscribe({
+		nudge: (n: Nudge) => {
+			if (!app.nudges.some((x) => x.id === n.id)) app.nudges = [n, ...app.nudges];
+		},
+		nudges: () => refreshNudges(),
+		list: (d: { list: string; items: any[] }) => {
+			if (d.list === 'grocery') app.grocery = d.items;
+		},
+		settings: (s: any) => {
+			app.settings = s;
+			applyAppearance();
+		},
+		usage: (u: any) => (app.usage = u),
+		memory: () => app.memoryVersion++,
+		plans: () => app.plansVersion++,
+		meals: () => app.mealsVersion++,
+		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors)
+	});
+}
