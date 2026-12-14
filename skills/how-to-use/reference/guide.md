@@ -16,13 +16,36 @@ Dashboard: reminders, the grocery list, this week's meals, the next occasions wi
 
 ## Plans
 One card per birthday, anniversary and holiday with days left, plan status, notes and a
-checklist. Click a card to edit it, or ask in chat ("let's plan Sweetest Day").
+checklist. Click a card to edit it, or ask in chat ("let's plan Sweetest Day"). **Plan in chat**
+gives the occasion its own space (see Spaces) and opens that space's chat; **Open space** goes
+there later.
 
 ## Meals
 This week's dinners for the adults and the kids. Ask in chat to plan or change meals.
 
 ## Lists
-The grocery list: add items, check them off, clear checked items. With Skylight connected, it syncs both ways with your Skylight list. Opening this tab or adding an item pulls the latest from Skylight. If Skylight is unreachable, a "sync paused" notice shows and the list keeps working.
+Every list, grouped by space. Each card: check items off, **+ Add item**, **✕** to remove (with
+Undo), and "checked off" to see or clear finished items. **+ New list** asks for a name and a
+space. The weekly **Grocery** list (in Home) syncs both ways with Skylight; opening this tab or
+adding an item pulls the latest. Other lists stay in the app unless you open their **⋯** menu and
+switch on **Sync with Skylight**, which makes a Skylight list with the same name. The ⋯ menu also
+has **Rename** and **Delete list**. If Skylight is unreachable, a "sync paused" notice shows and
+the lists keep working.
+
+## Spaces
+A space keeps one thing together, like New Year's Eve, a trip or a kitchen remodel: its own chat,
+lists and notes, like a project. Spaces are in the sidebar under **Spaces**.
+- **+** next to Spaces makes one: name, color, optional date, description.
+- A space's page has tabs: **Overview** (its chat and lists side by side, plus notes),
+  **Chat**, **Lists** and **Notes** (what the assistant saved in this space; add, edit or delete).
+- The space's chat only sees that space plus your general memory, so it stays on topic.
+- In the main Chat, things that clearly belong to a space go there, and the assistant says
+  where it put them. If it isn't sure, it asks. "Move the champagne to New Year's Eve" moves items
+  between lists.
+- **Edit space** changes the name, color, date or description. **Archive** hides it. Spaces with
+  a date archive themselves a week after it. **All spaces** in the sidebar shows archived ones
+  (searchable) with **Restore**.
+- Home is the everyday space. It holds the weekly Grocery list and can't be archived.
 
 ## Calendar
 Shows the next two weeks of your Skylight calendar (read-only) and upcoming birthdays and holidays. Google Calendar comes later.

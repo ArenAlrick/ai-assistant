@@ -15,6 +15,7 @@ import { Reminders } from "./reminders.ts";
 import type { SecretStore } from "./secrets.ts";
 import { SettingsStore } from "./settings.ts";
 import { Skills } from "./skills.ts";
+import { HOME_ID, Spaces, type Space } from "./spaces.ts";
 import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
@@ -37,6 +38,7 @@ export class App {
   readonly settings: SettingsStore;
   readonly memory: MemoryStore;
   readonly lists: Lists;
+  readonly spaces: Spaces;
   readonly occasions: Occasions;
   readonly reminders: Reminders;
   readonly meals: Meals;
@@ -60,6 +62,7 @@ export class App {
     this.notifyDesktop = o.desktopNotifications ?? true;
     this.settings = new SettingsStore(this.db);
     this.memory = new MemoryStore(this.db);
+    this.spaces = new Spaces(this.db);
     this.lists = new Lists(this.db);
     this.occasions = new Occasions(this.db, this.settings);
     this.reminders = new Reminders(this.db, this.settings, this.occasions, this.lists);
@@ -80,11 +83,12 @@ export class App {
 
     this.memory.onChange((e) => this.events.emit("memory", { action: e.action, memory: e.memory }));
     this.lists.onChange((list) => {
-      this.events.emit("list", { list, items: this.lists.items(list) });
+      this.events.emit("list", { list, items: this.lists.exists(list) ? this.lists.items(list) : [], deleted: !this.lists.exists(list) });
       this.wakeScheduler();
       // Changes made here go to Skylight right away (and pull its latest while at it).
-      if (list === "grocery" && this.skylight.config()) void this.skylight.sync();
+      if (this.lists.exists(list) && this.skylight.config() && this.skylight.isLinked(list)) void this.skylight.sync();
     });
+    this.spaces.onChange(() => this.events.emit("spaces", {}));
     this.settings.onChange((s) => {
       this.events.emit("settings", s);
       this.wakeScheduler();
@@ -138,6 +142,7 @@ export class App {
     try { report.backup = runBackup(this.db, this.settings); } catch (e) { report.backupError = (e as Error).message; }
     try { report.summarized = await this.assistant.summarizeClosed(); } catch (e) { report.summaryError = (e as Error).message; }
     report.archived = this.memory.decay();
+    report.spacesArchived = this.spaces.autoArchive(ymdStr(localDate(new Date(), this.settings.get().general.timezone)));
     const keepDays = this.settings.get().memory.chatRetentionDays;
     const cutoff = new Date(Date.now() - keepDays * 86_400_000).toISOString();
     report.chatsPruned = this.db.run("DELETE FROM conversations WHERE closed=1 AND summarized=1 AND last_at<?", cutoff).changes;
@@ -146,6 +151,35 @@ export class App {
     this.db.maintenance();
     this.db.setKv("lastDailyReport", { at: nowIso(), ...report });
     return report;
+  }
+
+  /** The space for an occasion's plan; created the first time planning starts. */
+  occasionSpace(key: string, year: number): Space | undefined {
+    const tz = this.settings.get().general.timezone;
+    const occ = this.occasions.upcoming(localDate(new Date(), tz)).find((o) => o.key === key);
+    if (!occ) return undefined;
+    const date = `${year}-${String(occ.date.m).padStart(2, "0")}-${String(occ.date.d).padStart(2, "0")}`;
+    return this.spaces.forOccasion(key, year, occ.name, date);
+  }
+
+  /** Records progress on an occasion's plan; starting to plan gives it a space. */
+  updatePlan(key: string, year: number, patch: Parameters<Occasions["updatePlan"]>[2]): Space | undefined {
+    this.occasions.updatePlan(key, year, patch);
+    const status = this.occasions.getPlan(key, year).status;
+    const space = status === "planning" || status === "ready" ? this.occasionSpace(key, year) : undefined;
+    this.events.emit("plans", { key });
+    this.wakeScheduler();
+    return space;
+  }
+
+  /** Lists grouped with their spaces, for the Lists tab and the assistant. */
+  listsBySpace(opts: { archived?: boolean } = {}) {
+    const all = this.lists.all();
+    return this.spaces.list(opts).map((sp) => ({ space: sp, lists: all.filter((l) => l.spaceId === sp.id) }));
+  }
+
+  homeSpace(): Space {
+    return this.spaces.get(HOME_ID)!;
   }
 
   /** Sends a week's approved dinners to Skylight's Meals, when that's turned on in Settings. */

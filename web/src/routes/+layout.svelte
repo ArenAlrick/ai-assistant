@@ -5,10 +5,13 @@
 	import { api } from '#lib/api.ts';
 	import { app, boot, toast, updateSettings } from '#lib/state.svelte.ts';
 	import { GROUPS, MOBILE_TABS, TABS } from '#lib/nav.ts';
+	import SpaceDialog from '#lib/components/SpaceDialog.svelte';
 
 	let { children } = $props();
 	let moreOpen = $state(false);
 	let collapsed = $state(false);
+	let newSpace = $state(false);
+	const sideSpaces = $derived(app.spaces.filter((s) => s.id !== 1));
 
 	onMount(() => {
 		collapsed = localStorage.getItem('navCollapsed') === '1';
@@ -61,6 +64,29 @@
 						</a>
 					{/each}
 				</div>
+				{#if g.id === 'home'}
+					<div class="group spaces">
+						<div class="group-label row space-label">
+							<span>Spaces</span>
+							<button class="ghost plus" onclick={() => (newSpace = true)} aria-label="New space" title="New space">+</button>
+						</div>
+						{#if collapsed}
+							<button class="ghost collapse" onclick={() => (newSpace = true)} aria-label="New space" title="New space">
+								<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+							</button>
+						{/if}
+						{#each sideSpaces as s (s.id)}
+							<a href="/spaces/{s.slug}" class:active={page.url.pathname === `/spaces/${s.slug}`} aria-current={page.url.pathname === `/spaces/${s.slug}` ? 'page' : undefined} title={collapsed ? s.name : undefined}>
+								<span class="sdot" style:background={s.color} aria-hidden="true"></span>
+								<span class="label">{s.name}</span>
+							</a>
+						{/each}
+						<a href="/spaces" class="all-spaces" class:active={page.url.pathname === '/spaces'} title={collapsed ? 'All spaces' : undefined}>
+							<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>
+							<span class="label">{sideSpaces.length ? 'All spaces' : 'Spaces'}</span>
+						</a>
+					</div>
+				{/if}
 			{/each}
 		</nav>
 		<div class="side-foot">
@@ -132,9 +158,12 @@
 				{#each TABS.filter((t) => !MOBILE_TABS.includes(t.label)) as t}
 					<a href={t.href} onclick={() => (moreOpen = false)}>{t.label}</a>
 				{/each}
+				<a href="/spaces" onclick={() => (moreOpen = false)}>Spaces</a>
 			</div>
 		{/if}
 	</nav>
+
+	{#if newSpace}<SpaceDialog onclose={() => (newSpace = false)} />{/if}
 
 	<div class="toasts" aria-live="polite">
 		{#each app.toasts as t (t.id)}
@@ -171,6 +200,12 @@
 		content: ''; position: absolute; left: -0.6rem; top: 0.45rem; bottom: 0.45rem; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent);
 	}
 	.count { margin-left: auto; background: var(--danger); color: #fff; font-size: 0.7rem; min-width: 1.2rem; height: 1.2rem; border-radius: 999px; display: grid; place-items: center; padding: 0 0.3rem; }
+	.space-label { justify-content: space-between; flex-wrap: nowrap; padding-right: 0.35rem; }
+	.plus { padding: 0 0.4rem; line-height: 1.3; font-size: 1rem; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
+	.plus:hover { color: var(--text); background: var(--surface-2); }
+	.sdot { width: 0.7rem; height: 0.7rem; margin: 0 0.3rem 0 0.3rem; border-radius: 3px; }
+	.all-spaces { font-size: 0.9rem; }
+	.collapsed .space-label { display: none; }
 	.side-foot { display: flex; flex-direction: column; gap: 0.1rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
 	.collapsed .label, .collapsed .group-label { display: none; }
 	.collapsed .group-label + a { margin-top: 0; }

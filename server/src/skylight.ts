@@ -4,7 +4,7 @@
 // data calls (lists, meals, calendar) live here.
 //
 // Sync rules (chosen by the owner):
-// - The grocery list syncs both ways.
+// - The grocery list syncs both ways. Other lists sync only when switched on (off by default).
 // - It pulls from Skylight only when the Lists tab opens or an item is added. No background polling.
 // - Changes made in the app (add, check off, remove) are pushed right away.
 // - If Skylight fails, the list keeps working locally, a "sync paused" notice shows, and the next
@@ -150,6 +150,10 @@ export class SkylightApi {
     const doc = await this.request("GET", `/frames/${enc(frameId)}/lists`);
     return (doc?.data ?? []).map((l: any) => ({ id: String(l.id), label: l.attributes?.label ?? "List", kind: l.attributes?.kind ?? "" }));
   }
+  async createList(frameId: string, label: string): Promise<string> {
+    const doc = await this.request("POST", `/frames/${enc(frameId)}/lists`, { body: { label, kind: "shopping" } });
+    return String(doc?.data?.id);
+  }
   async listItems(frameId: string, listId: string): Promise<{ id: string; label: string; done: boolean }[]> {
     const doc = await this.request("GET", `/frames/${enc(frameId)}/lists/${enc(listId)}/list_items`);
     return (doc?.data ?? []).map((i: any) => ({ id: String(i.id), label: String(i.attributes?.label ?? ""), done: i.attributes?.status === "completed" }));
@@ -241,76 +245,112 @@ export class SkylightSync {
     return this.running;
   }
 
+  /** The local lists that sync with Skylight: the weekly grocery list, plus any list switched on. */
+  linked(): { localId: number; key: string; remoteId: string }[] {
+    const cfg = this.config();
+    if (!cfg) return [];
+    const out = [{ localId: this.lists.listId(LIST), key: LIST, remoteId: cfg.listId }];
+    for (const l of this.lists.all()) if (l.key !== LIST && l.sync && l.skylightListId) out.push({ localId: l.id, key: l.key, remoteId: l.skylightListId });
+    return out;
+  }
+  isLinked(key: string): boolean {
+    return this.linked().some((l) => l.key === key);
+  }
+
+  /** Turns Skylight sync on for a list: makes a matching list in Skylight (or reuses one with the same name). */
+  async enableList(key: string): Promise<SyncState> {
+    const cfg = this.config();
+    if (!cfg) throw new SkylightError("Connect Skylight first (Settings > Connectors).");
+    const info = this.lists.info(key);
+    if (key === LIST) return this.sync();
+    const api = this.api();
+    const existing = (await api.lists(cfg.frameId)).find((l) => l.label.toLowerCase() === info.title.toLowerCase());
+    const remoteId = existing?.id ?? (await api.createList(cfg.frameId, info.title));
+    await api.save();
+    this.db.run("UPDATE lists SET sync=1, skylight_list_id=? WHERE id=?", remoteId, info.id);
+    return this.sync();
+  }
+  /** Turns sync off for a list. Items stay here; the Skylight copy is left alone. */
+  disableList(key: string): void {
+    if (key === LIST) throw new Error("The weekly grocery list always syncs while Skylight is connected.");
+    const id = this.lists.listId(key);
+    this.db.run("UPDATE lists SET sync=0, skylight_list_id=NULL WHERE id=?", id);
+    this.db.run("UPDATE list_items SET external_id=NULL, dirty=0 WHERE list_id=?", id);
+    this.db.run("DELETE FROM list_tombstones WHERE list_id=?", id);
+  }
+
   private async run(): Promise<SyncState> {
     const cfg = this.config();
     if (!cfg) return { ok: true, at: nowIso() };
     const api = this.api();
-    const listId = this.lists.listId(LIST);
-    let pulled = 0;
-    let pushed = 0;
+    const totals = { pulled: 0, pushed: 0 };
     let state: SyncState;
     try {
-      // 1. Push deletions made in the app.
-      for (const t of this.db.all("SELECT id, external_id FROM list_tombstones WHERE list_id=?", listId)) {
-        await api.deleteItem(cfg.frameId, cfg.listId, t.external_id).catch((e) => { if ((e as SkylightError).status !== 404) throw e; });
-        this.db.run("DELETE FROM list_tombstones WHERE id=?", t.id);
-        pushed++;
-      }
-      // 2. Push check-offs and edits made in the app.
-      for (const r of this.db.all("SELECT id, text, done, external_id FROM list_items WHERE list_id=? AND dirty=1 AND external_id IS NOT NULL", listId)) {
-        await api.updateItem(cfg.frameId, cfg.listId, r.external_id, { label: r.text, done: !!r.done }).catch((e) => { if ((e as SkylightError).status !== 404) throw e; });
-        this.db.run("UPDATE list_items SET dirty=0 WHERE id=?", r.id);
-        pushed++;
-      }
-      // 3. Pull Skylight's list and merge it in.
-      const remote = await api.listItems(cfg.frameId, cfg.listId);
-      const remoteIds = new Set(remote.map((r) => r.id));
-      const local = this.db.all("SELECT id, text, done, done_at, external_id FROM list_items WHERE list_id=?", listId);
-      const byExt = new Map(local.filter((l) => l.external_id).map((l) => [String(l.external_id), l]));
-      const unlinked = local.filter((l) => !l.external_id);
-      this.db.tx(() => {
-        for (const r of remote) {
-          const mine = byExt.get(r.id);
-          if (mine) {
-            if (mine.text !== r.label || !!mine.done !== r.done) {
-              this.db.run("UPDATE list_items SET text=?, done=?, done_at=? WHERE id=?", r.label, r.done ? 1 : 0, r.done ? (mine.done_at ?? nowIso()) : null, mine.id);
-              pulled++;
-            }
-            continue;
-          }
-          const twin = unlinked.find((u) => norm(u.text) === norm(r.label));
-          if (twin) {
-            this.db.run("UPDATE list_items SET external_id=? WHERE id=?", r.id, twin.id);
-            unlinked.splice(unlinked.indexOf(twin), 1);
-          } else {
-            this.db.run("INSERT INTO list_items(list_id, text, done, added_by, external_id, added_at, done_at) VALUES(?,?,?,?,?,?,?)",
-              listId, r.label, r.done ? 1 : 0, "skylight", r.id, nowIso(), r.done ? nowIso() : null);
-            pulled++;
-          }
-        }
-        // Removed on Skylight (by anyone in the family): remove here too.
-        for (const l of local) {
-          if (l.external_id && !remoteIds.has(String(l.external_id))) {
-            this.db.run("DELETE FROM list_items WHERE id=?", l.id);
-            pulled++;
-          }
-        }
-      });
-      // 4. Push items added in the app that Skylight doesn't have yet.
-      for (const u of unlinked) {
-        const ext = await api.addItem(cfg.frameId, cfg.listId, u.text);
-        this.db.run("UPDATE list_items SET external_id=? WHERE id=?", ext, u.id);
-        if (u.done) await api.updateItem(cfg.frameId, cfg.listId, ext, { done: true });
-        pushed++;
-      }
+      for (const l of this.linked()) await this.syncList(api, cfg.frameId, l.localId, l.remoteId, totals);
       await api.save();
-      state = { ok: true, at: nowIso(), pulled, pushed };
+      state = { ok: true, at: nowIso(), ...totals };
     } catch (e) {
-      state = { ok: false, at: nowIso(), error: plainError(e), pulled, pushed };
+      state = { ok: false, at: nowIso(), error: plainError(e), ...totals };
     }
     this.db.setKv(SYNC_KEY, state);
     this.onState(state);
     return state;
+  }
+
+  private async syncList(api: SkylightApi, frameId: string, listId: number, remoteListId: string, t: { pulled: number; pushed: number }): Promise<void> {
+    // 1. Push deletions made in the app.
+    for (const x of this.db.all("SELECT id, external_id FROM list_tombstones WHERE list_id=?", listId)) {
+      await api.deleteItem(frameId, remoteListId, x.external_id).catch((e) => { if ((e as SkylightError).status !== 404) throw e; });
+      this.db.run("DELETE FROM list_tombstones WHERE id=?", x.id);
+      t.pushed++;
+    }
+    // 2. Push check-offs and edits made in the app.
+    for (const r of this.db.all("SELECT id, text, done, external_id FROM list_items WHERE list_id=? AND dirty=1 AND external_id IS NOT NULL", listId)) {
+      await api.updateItem(frameId, remoteListId, r.external_id, { label: r.text, done: !!r.done }).catch((e) => { if ((e as SkylightError).status !== 404) throw e; });
+      this.db.run("UPDATE list_items SET dirty=0 WHERE id=?", r.id);
+      t.pushed++;
+    }
+    // 3. Pull Skylight's list and merge it in.
+    const remote = await api.listItems(frameId, remoteListId);
+    const remoteIds = new Set(remote.map((r) => r.id));
+    const local = this.db.all("SELECT id, text, done, done_at, external_id FROM list_items WHERE list_id=?", listId);
+    const byExt = new Map(local.filter((l) => l.external_id).map((l) => [String(l.external_id), l]));
+    const unlinked = local.filter((l) => !l.external_id);
+    this.db.tx(() => {
+      for (const r of remote) {
+        const mine = byExt.get(r.id);
+        if (mine) {
+          if (mine.text !== r.label || !!mine.done !== r.done) {
+            this.db.run("UPDATE list_items SET text=?, done=?, done_at=? WHERE id=?", r.label, r.done ? 1 : 0, r.done ? (mine.done_at ?? nowIso()) : null, mine.id);
+            t.pulled++;
+          }
+          continue;
+        }
+        const twin = unlinked.find((u) => norm(u.text) === norm(r.label));
+        if (twin) {
+          this.db.run("UPDATE list_items SET external_id=? WHERE id=?", r.id, twin.id);
+          unlinked.splice(unlinked.indexOf(twin), 1);
+        } else {
+          this.db.run("INSERT INTO list_items(list_id, text, done, added_by, external_id, added_at, done_at) VALUES(?,?,?,?,?,?,?)",
+            listId, r.label, r.done ? 1 : 0, "skylight", r.id, nowIso(), r.done ? nowIso() : null);
+          t.pulled++;
+        }
+      }
+      // Removed on Skylight (by anyone in the family): remove here too.
+      for (const l of local) {
+        if (l.external_id && !remoteIds.has(String(l.external_id))) {
+          this.db.run("DELETE FROM list_items WHERE id=?", l.id);
+          t.pulled++;
+        }
+      }
+    });
+    // 4. Push items added in the app that Skylight doesn't have yet.
+    for (const u of unlinked) {
+      const ext = await api.addItem(frameId, remoteListId, u.text);
+      this.db.run("UPDATE list_items SET external_id=? WHERE id=?", ext, u.id);
+      if (u.done) await api.updateItem(frameId, remoteListId, ext, { done: true });
+      t.pushed++;
+    }
   }
 
   /** Puts a week's dinners on Skylight's Meals, one entry per night, with a "Kids:" line when theirs differs. */

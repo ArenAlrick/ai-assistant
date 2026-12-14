@@ -38,6 +38,12 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   };
   const started = Date.now();
   const today = () => localDate(new Date(), app.settings.get().general.timezone);
+  const spaceOf = (ref: unknown) => {
+    if (ref === undefined || ref === null || ref === "") return app.homeSpace();
+    const sp = typeof ref === "number" ? app.spaces.get(ref) : app.spaces.get(String(ref));
+    if (!sp) throw new HttpError(404, "There's no such space.");
+    return sp;
+  };
   const num = (s: string) => {
     const n = Number(s);
     if (!Number.isInteger(n)) throw new HttpError(400, "bad id");
@@ -55,12 +61,12 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     settings: app.settings.get(), schema: SCHEMA,
     connectors: (await app.connectors.describe()).map((c) => ({ id: c.id, name: c.name, connected: c.status.connected })),
     usage: app.spending.thisMonth(), nudges: app.reminders.active(), grocery: app.lists.items("grocery"),
-    conversationId: app.assistant.currentConversation(),
+    conversationId: app.assistant.currentConversation(), spaces: app.spaces.list(),
   }));
 
-  // --- chat ---
-  route("GET", "/api/chat", () => {
-    const id = app.assistant.currentConversation();
+  // --- chat (each space has its own running conversation) ---
+  route("GET", "/api/chat", ({ query }) => {
+    const id = app.assistant.currentConversation(new Date(), spaceOf(query.get("space")).id);
     return { conversationId: id, messages: app.assistant.history(id) };
   });
   route("GET", "/api/chat/:id", ({ params }) => ({ conversationId: num(params.id), messages: app.assistant.history(num(params.id)) }));
@@ -68,11 +74,12 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     const text = String(body?.text ?? "").trim();
     if (!text) throw new HttpError(400, "Say something first.");
     if (text.length > 20_000) throw new HttpError(413, "That message is too long.");
-    return app.assistant.chat(text, { nudgeId: body.nudgeId ? Number(body.nudgeId) : undefined });
+    return app.assistant.chat(text, { nudgeId: body.nudgeId ? Number(body.nudgeId) : undefined, spaceId: spaceOf(body.space).id });
   });
-  route("POST", "/api/chat/new", () => {
-    app.db.run("UPDATE conversations SET closed=1 WHERE closed=0");
-    return { conversationId: app.assistant.currentConversation() };
+  route("POST", "/api/chat/new", ({ body }) => {
+    const sp = spaceOf(body?.space);
+    app.db.run("UPDATE conversations SET closed=1 WHERE closed=0 AND space_id=?", sp.id);
+    return { conversationId: app.assistant.currentConversation(new Date(), sp.id) };
   });
   route("GET", "/api/conversations", () => app.db.all("SELECT id, title, started_at, last_at, turns, closed FROM conversations ORDER BY id DESC LIMIT 100"));
 
@@ -86,20 +93,59 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     return n;
   });
 
-  // --- lists ---
-  route("GET", "/api/lists", () => app.lists.names().map((name) => ({ name, open: app.lists.openCount(name) })));
-  route("GET", "/api/lists/:name", ({ params, query }) => app.lists.items(params.name, query.get("all") === "1"));
-  route("POST", "/api/lists/:name", ({ params, body }) => ({ added: app.lists.add(params.name, [].concat(body?.items ?? []), "app") }));
-  route("POST", "/api/lists/:name/check", ({ params, body }) => ({ changed: app.lists.check(params.name, [].concat(body?.ids ?? []).map(Number), body?.done !== false) }));
-  route("DELETE", "/api/lists/:name/items/:id", ({ params }) => ({ removed: app.lists.remove(params.name, [num(params.id)]) }));
-  route("POST", "/api/lists/:name/sync", async ({ params }) => {
-    if (params.name !== "grocery" || !app.skylight.config()) return { connected: false };
+  // --- spaces ---
+  route("GET", "/api/spaces", ({ query }) => app.spaces.list({ archived: query.get("all") === "1" }));
+  route("POST", "/api/spaces", ({ body }) => app.spaces.create({
+    name: String(body?.name ?? ""), color: body?.color, date: body?.date || null, description: body?.description ?? "",
+  }));
+  route("GET", "/api/spaces/:slug", ({ params }) => {
+    const sp = spaceOf(params.slug);
+    return {
+      space: sp,
+      lists: app.lists.all({ spaceId: sp.id }).map((l) => ({ ...l, items: app.lists.items(l.key, true) })),
+      notes: app.memory.list({ spaceId: sp.id, limit: 200 }),
+    };
+  });
+  route("PATCH", "/api/spaces/:slug", ({ body, params }) => app.spaces.update(spaceOf(params.slug).id, body ?? {}));
+  route("POST", "/api/spaces/:slug/archive", ({ body, params }) => app.spaces.setArchived(spaceOf(params.slug).id, body?.archived !== false));
+
+  // --- lists (keys are "grocery" or "<space>:<list>") ---
+  route("GET", "/api/lists", ({ query }) => app.listsBySpace({ archived: query.get("all") === "1" }));
+  route("POST", "/api/lists", async ({ body }) => {
+    const sp = spaceOf(body?.space);
+    const list = app.lists.create(sp.id, sp.slug, String(body?.title ?? ""));
+    if (body?.sync && app.skylight.config()) await app.skylight.enableList(list.key).catch(() => undefined);
+    return app.lists.info(list.key);
+  });
+  route("POST", "/api/lists/sync-all", async () => {
+    if (!app.skylight.config()) return { connected: false };
     return { connected: true, ...(await app.skylight.sync()) };
   });
-  route("POST", "/api/lists/:name/clear-done", ({ params }) => ({ cleared: app.lists.clearDone(params.name) }));
+  route("GET", "/api/lists/:key", ({ params, query }) => app.lists.items(params.key, query.get("all") === "1"));
+  route("PATCH", "/api/lists/:key", ({ params, body }) => (app.lists.rename(params.key, String(body?.title ?? "")), app.lists.info(params.key)));
+  route("DELETE", "/api/lists/:key", ({ params }) => {
+    if (app.skylight.isLinked(params.key) && params.key !== "grocery") app.skylight.disableList(params.key);
+    app.lists.delete(params.key);
+    return { ok: true };
+  });
+  route("POST", "/api/lists/:key", ({ params, body }) => ({ added: app.lists.add(params.key, [].concat(body?.items ?? []), "app") }));
+  route("POST", "/api/lists/:key/check", ({ params, body }) => ({ changed: app.lists.check(params.key, [].concat(body?.ids ?? []).map(Number), body?.done !== false) }));
+  route("POST", "/api/lists/:key/move", ({ params, body }) => ({ moved: app.lists.move(params.key, String(body?.to ?? ""), [].concat(body?.ids ?? []).map(Number)) }));
+  route("DELETE", "/api/lists/:key/items/:id", ({ params }) => ({ removed: app.lists.remove(params.key, [num(params.id)]) }));
+  route("POST", "/api/lists/:key/sync", async ({ params, body }) => {
+    if (!app.skylight.config()) return { connected: false };
+    if (body?.sync === true) return { connected: true, ...(await app.skylight.enableList(params.key)) };
+    if (body?.sync === false) return (app.skylight.disableList(params.key), { connected: true, sync: false });
+    if (!app.skylight.isLinked(params.key)) return { connected: true, linked: false };
+    return { connected: true, ...(await app.skylight.sync()) };
+  });
+  route("POST", "/api/lists/:key/clear-done", ({ params }) => ({ cleared: app.lists.clearDone(params.key) }));
 
   // --- people, occasions, plans ---
-  route("GET", "/api/occasions", () => app.occasions.upcoming(today()));
+  route("GET", "/api/occasions", () => {
+    const bySpace = app.spaces.byOccasion();
+    return app.occasions.upcoming(today()).map((o) => ({ ...o, space: bySpace.get(`${o.key}:${o.date.y}`)?.slug ?? null }));
+  });
   route("GET", "/api/people", () => app.occasions.people());
   route("POST", "/api/people", ({ body }) => (app.occasions.upsertPerson(body), app.wakeScheduler(), { ok: true }));
   route("DELETE", "/api/people/:name", ({ params }) => (app.occasions.removePerson(decodeURIComponent(params.name)), { ok: true }));
@@ -110,10 +156,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   });
   route("DELETE", "/api/occasions/:key", ({ params }) => (app.occasions.removeOccasion(decodeURIComponent(params.key)), { ok: true }));
   route("POST", "/api/plans/:key/:year", ({ params, body }) => {
-    app.occasions.updatePlan(decodeURIComponent(params.key), num(params.year), body ?? {});
-    app.events.emit("plans", { key: params.key });
-    app.wakeScheduler();
-    return app.occasions.getPlan(decodeURIComponent(params.key), num(params.year));
+    const space = app.updatePlan(decodeURIComponent(params.key), num(params.year), body ?? {});
+    return { ...app.occasions.getPlan(decodeURIComponent(params.key), num(params.year)), space: space ?? null };
   });
 
   // --- memory ---
@@ -243,7 +287,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
         if (r.method !== method) continue;
         const m = url.pathname.match(r.pattern);
         if (!m) continue;
-        const params = Object.fromEntries(r.keys.map((k, i) => [k, m[i + 1]]));
+        const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
         const body = method === "GET" || method === "DELETE" ? {} : await readBody(req);
         const out = await r.handler({ req, res, params, query: url.searchParams, body });
         if (out !== undefined) send(res, 200, out);

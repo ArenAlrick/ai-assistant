@@ -19,6 +19,10 @@ concrete plan with dated next steps, then follow up until it's done.
 5. Save it with `update_occasion_plan`: notes = the chosen plan, add_tasks = the checklist,
    status "planning". Save durable facts (gift ideas they liked, sizes, favorite restaurant)
    with `save_memory` so next year starts ahead.
+   Setting status "planning" gives the occasion its own space (same name and date). Tell the user
+   once: "I made a New Year's Eve space; its lists and notes live there." Put shopping for the
+   occasion on that space's list (for example `new-years-eve:shopping`), never on the weekly
+   grocery list.
 6. When every task is done or they say it's handled, set status "ready". That stops reminders.
 
 ## Follow-ups (30, 14, 7, 2 days)

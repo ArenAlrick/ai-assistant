@@ -3,8 +3,35 @@ import type { App } from "./app.ts";
 import type { ToolDef } from "./llm/openrouter.ts";
 import { SCHEMA } from "./settings.ts";
 import { localDate } from "./time.ts";
+import { HOME_ID } from "./spaces.ts";
 
-type Ctx = { app: App; conversationId: number; saved: { id: number; content: string; action: string }[] };
+/** The list a tool call means: what it named, else this space's first list (Home: the weekly groceries). */
+function pickList(ctx: Ctx, ref: string | undefined, createIfMissing?: string): string {
+  const spaceId = ctx.spaceId ?? HOME_ID;
+  if (ref) {
+    const hit = ctx.app.lists.resolve(ref, spaceId);
+    if (hit) return hit.key;
+    // "<space>:<list>" naming a real space but a new list: adding to it creates the list there.
+    const [spRef, listTitle] = ref.includes(":") ? [ref.slice(0, ref.indexOf(":")), ref.slice(ref.indexOf(":") + 1)] : [];
+    const target = spRef && listTitle?.trim() && createIfMissing !== undefined ? ctx.app.spaces.find(spRef) : undefined;
+    if (target) return ctx.app.lists.create(target.id, target.slug, listTitle!.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase())).key;
+    if (createIfMissing === undefined) throw new Error(`No list called "${ref}". Lists: ${ctx.app.lists.all().map((l) => `"${l.key}" (${l.title})`).join(", ")}`);
+    const sp = ctx.app.spaces.get(spaceId)!;
+    return ctx.app.lists.create(sp.id, sp.slug, ref).key;
+  }
+  if (spaceId === HOME_ID) return "grocery";
+  const mine = ctx.app.lists.all({ spaceId });
+  if (mine.length) return mine[0].key;
+  const sp = ctx.app.spaces.get(spaceId)!;
+  return ctx.app.lists.create(sp.id, sp.slug, createIfMissing || "Shopping").key;
+}
+const listLabel = (ctx: Ctx, key: string) => {
+  const l = ctx.app.lists.info(key);
+  const sp = ctx.app.spaces.get(l.spaceId);
+  return `${l.title}${sp && sp.id !== HOME_ID ? ` (${sp.name})` : ""}`;
+};
+
+type Ctx = { app: App; conversationId: number; saved: { id: number; content: string; action: string }[]; spaceId?: number };
 type Handler = (args: any, ctx: Ctx) => string | Promise<string>;
 
 const str = (description: string) => ({ type: "string", description });
@@ -20,14 +47,16 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
         subject: str("Who or what it is about: a person's name, 'meals', 'groceries', 'home', 'work'..."),
         kind: { type: "string", enum: ["fact", "preference", "plan"] },
         importance: { type: "number", description: "0.1 trivia ... 0.5 useful ... 0.9 must never forget" },
+        general: { type: "boolean", description: "In a space's chat: true if this is about life in general rather than this space. Ignored in the main chat." },
       }, required: ["content", "subject"] },
     },
-    run: ({ content, subject, kind, importance }, ctx) => {
+    run: ({ content, subject, kind, importance, general }, ctx) => {
       const s = ctx.app.settings.get().memory;
       if (!s.autoSave) return "Not saved: automatic saving is off in Settings > Memory. Ask the user if they want it saved.";
       const blocked = s.neverStore.find((t) => content.toLowerCase().includes(t.toLowerCase()));
       if (blocked) return `Not saved: the user asked never to store anything about "${blocked}".`;
-      const { memory, action } = ctx.app.memory.save({ content, subject, kind, importance }, ctx.conversationId);
+      const spaceId = ctx.spaceId && ctx.spaceId !== HOME_ID && !general ? ctx.spaceId : null;
+      const { memory, action } = ctx.app.memory.save({ content, subject, kind, importance, spaceId }, ctx.conversationId);
       ctx.saved.push({ id: memory.id, content: memory.content, action });
       return `${action} memory #${memory.id}`;
     },
@@ -48,37 +77,87 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
     },
   },
   {
-    def: { name: "add_to_list", description: "Add items to a list (default: the shared grocery list). Duplicates are skipped.", parameters: { type: "object", properties: { items: arr("Items, e.g. ['2% milk', 'bananas']"), list: str("List name, default 'grocery'") }, required: ["items"] } },
+    def: {
+      name: "add_to_list",
+      description: "Add items to a list. In the main chat the default is the weekly grocery list; inside a space it's that space's list. Put things for a space's event or project on that space's list, not the weekly groceries. Duplicates are skipped.",
+      parameters: { type: "object", properties: {
+        items: arr("Items, e.g. ['2% milk', 'bananas']"),
+        list: str("Optional list key (e.g. 'grocery', 'new-years-eve:shopping') or list name. A new name inside a space creates that list."),
+      }, required: ["items"] },
+    },
     run: ({ items, list }, ctx) => {
-      const added = ctx.app.lists.add(list ?? "grocery", items);
-      return added.length ? `Added: ${added.join(", ")}` : "Everything was already on the list.";
+      const key = pickList(ctx, list, ctx.spaceId && ctx.spaceId !== HOME_ID ? list : list?.includes(":") ? "" : undefined);
+      const added = ctx.app.lists.add(key, items);
+      return added.length ? `Added to ${listLabel(ctx, key)}: ${added.join(", ")}` : `Everything was already on ${listLabel(ctx, key)}.`;
     },
   },
   {
-    def: { name: "check_off_list", description: "Mark list items as bought or done.", parameters: { type: "object", properties: { items: arr("Item names"), list: str("default 'grocery'") }, required: ["items"] } },
+    def: { name: "check_off_list", description: "Mark list items as bought or done.", parameters: { type: "object", properties: { items: arr("Item names"), list: str("Optional list key or name") }, required: ["items"] } },
     run: ({ items, list }, ctx) => {
-      const hit = ctx.app.lists.check(list ?? "grocery", items);
-      return hit.length ? `Checked off: ${hit.join(", ")}` : "None of those were on the list.";
+      const key = pickList(ctx, list);
+      const hit = ctx.app.lists.check(key, items);
+      return hit.length ? `Checked off on ${listLabel(ctx, key)}: ${hit.join(", ")}` : `None of those were on ${listLabel(ctx, key)}.`;
     },
   },
   {
-    def: { name: "remove_from_list", description: "Remove items from a list entirely.", parameters: { type: "object", properties: { items: arr("Item names"), list: str("default 'grocery'") }, required: ["items"] } },
+    def: { name: "remove_from_list", description: "Remove items from a list entirely.", parameters: { type: "object", properties: { items: arr("Item names"), list: str("Optional list key or name") }, required: ["items"] } },
     run: ({ items, list }, ctx) => {
-      const hit = ctx.app.lists.remove(list ?? "grocery", items);
-      return hit.length ? `Removed: ${hit.join(", ")}` : "None of those were on the list.";
+      const key = pickList(ctx, list);
+      const hit = ctx.app.lists.remove(key, items);
+      return hit.length ? `Removed from ${listLabel(ctx, key)}: ${hit.join(", ")}` : `None of those were on ${listLabel(ctx, key)}.`;
     },
   },
   {
-    def: { name: "view_list", description: "Show a list's open items.", parameters: { type: "object", properties: { list: str("default 'grocery'") } } },
+    def: {
+      name: "move_list_items",
+      description: "Move items from one list to another, e.g. party supplies that landed on the weekly groceries.",
+      parameters: { type: "object", properties: { items: arr("Item names"), from: str("List key or name, e.g. 'grocery'"), to: str("List key or name, e.g. 'new-years-eve:shopping'") }, required: ["items", "from", "to"] },
+    },
+    run: ({ items, from, to }, ctx) => {
+      const f = pickList(ctx, from);
+      const t = pickList(ctx, to);
+      if (f === t) return "Those are the same list.";
+      const moved = ctx.app.lists.move(f, t, items);
+      return moved.length ? `Moved to ${listLabel(ctx, t)}: ${moved.join(", ")}` : `None of those were on ${listLabel(ctx, f)}.`;
+    },
+  },
+  {
+    def: { name: "view_list", description: "Show a list's open items.", parameters: { type: "object", properties: { list: str("Optional list key or name") } } },
     run: async ({ list }, ctx) => {
-      const name = list ?? "grocery";
+      const name = pickList(ctx, list);
       let note = "";
-      if (name === "grocery" && ctx.app.skylight.config()) {
+      if (ctx.app.skylight.config() && ctx.app.skylight.isLinked(name)) {
         const st = await ctx.app.skylight.sync(); // get what the family added in Skylight
         if (!st.ok) note = `\n(Skylight sync paused: ${st.error})`;
       }
       const items = ctx.app.lists.items(name);
-      return (items.length ? items.map((i) => `- ${i.text}`).join("\n") : "The list is empty.") + note;
+      return `${listLabel(ctx, name)}:\n` + (items.length ? items.map((i) => `- ${i.text}`).join("\n") : "The list is empty.") + note;
+    },
+  },
+  {
+    def: {
+      name: "create_space",
+      description: "Create a space: a project-like area with its own chat, lists and notes (e.g. 'New Year's Eve', 'Kitchen remodel'). Use it when the user starts planning something that has its own date or scope.",
+      parameters: { type: "object", properties: { name: str("Short name"), date: str("Optional YYYY-MM-DD the space is about; it archives itself a week after"), description: str("One line about it") }, required: ["name"] },
+    },
+    run: ({ name, date, description }, ctx) => {
+      const existing = ctx.app.spaces.find(name);
+      if (existing && !existing.archived) return `A space "${existing.name}" (slug "${existing.slug}") already exists.`;
+      const sp = ctx.app.spaces.create({ name, date, description });
+      return `Created space "${sp.name}" (slug "${sp.slug}").`;
+    },
+  },
+  {
+    def: {
+      name: "create_list",
+      description: "Create a new list, in a space (default: the space you're chatting in, or Home in the main chat).",
+      parameters: { type: "object", properties: { name: str("List name, e.g. 'Shopping', 'To do', 'Costco run'"), space: str("Optional space slug or name") }, required: ["name"] },
+    },
+    run: ({ name, space }, ctx) => {
+      const sp = space ? ctx.app.spaces.find(space) : ctx.app.spaces.get(ctx.spaceId ?? HOME_ID);
+      if (!sp) return `No space called "${space}". Create it first with create_space.`;
+      const l = ctx.app.lists.create(sp.id, sp.slug, name);
+      return `List "${l.title}" in ${sp.name} is ready (key "${l.key}").`;
     },
   },
   {
@@ -101,15 +180,13 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
       const checklist = [...occ.plan.checklist];
       for (const t of a.add_tasks ?? []) if (!checklist.some((c) => c.text === t)) checklist.push({ text: t, done: false });
       for (const t of a.complete_tasks ?? []) for (const c of checklist) if (c.text.toLowerCase() === String(t).toLowerCase()) c.done = true;
-      ctx.app.occasions.updatePlan(occ.key, occ.date.y, {
+      const space = ctx.app.updatePlan(occ.key, occ.date.y, {
         ...(a.status ? { status: a.status } : occ.plan.status === "not_started" ? { status: "planning" } : {}),
         ...(a.notes != null ? { notes: a.notes } : {}),
         ...(a.budget != null ? { budget: a.budget } : {}),
         checklist,
       });
-      ctx.app.events.emit("plans", { key: occ.key });
-      ctx.app.wakeScheduler();
-      return `Updated plan for ${occ.name} ${occ.date.y}.`;
+      return `Updated plan for ${occ.name} ${occ.date.y}.${space ? ` Its space is "${space.name}" (slug "${space.slug}"); put its shopping and to-dos on lists there.` : ""}`;
     },
   },
   {

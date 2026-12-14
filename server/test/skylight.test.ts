@@ -7,6 +7,7 @@ import type { SkylightAuth, Tokens } from "../src/skylight.ts";
 
 type Item = { id: string; label: string; status: string };
 let items: Item[];
+let extra: Record<string, { label: string; items: Item[] }>; // lists other than Grocery
 let meals: { id: string; date: string; summary: string; note?: string; category: string }[];
 let calls: string[];
 let nextId: number;
@@ -44,13 +45,32 @@ const skylightFetch = async (url: string, init: RequestInit) => {
   if (failWith) return json({ error: "nope" }, failWith);
   const body = init.body ? JSON.parse(String(init.body)) : {};
   if (path === "/frames") return json({ data: [{ id: "f1", type: "frame", attributes: { name: "Kitchen" } }] });
+  if (path === "/frames/f1/lists" && method === "POST") {
+    const id = `L${nextId++}`;
+    extra[id] = { label: body.label, items: [] };
+    return json({ data: { id, attributes: { label: body.label, kind: body.kind } } }, 201);
+  }
   if (path === "/frames/f1/lists") return json({ data: [
     { id: "todo", attributes: { label: "Chores", kind: "to_do" } },
     { id: "groc", attributes: { label: "Grocery", kind: "shopping" } },
+    ...Object.entries(extra).map(([id, l]) => ({ id, attributes: { label: l.label, kind: "shopping" } })),
   ] });
-  const item = path.match(/^\/frames\/f1\/lists\/groc\/list_items(?:\/(\w+))?$/);
-  if (item) {
-    const [, id] = item;
+  const item = path.match(/^\/frames\/f1\/lists\/(\w+)\/list_items(?:\/(\w+))?$/);
+  if (item && (item[1] === "groc" || extra[item[1]])) {
+    const [, listId, id] = item;
+    const other = listId !== "groc" ? extra[listId] : null;
+    if (other) {
+      if (method === "GET") return json({ data: other.items.map((i) => ({ id: i.id, type: "list_item", attributes: { label: i.label, status: i.status } })) });
+      if (method === "POST") {
+        const it = { id: `s${nextId++}`, label: body.label, status: "pending" };
+        other.items.push(it);
+        return json({ data: { id: it.id, attributes: it } }, 201);
+      }
+      const f = other.items.find((i) => i.id === id);
+      if (!f) return json({ error: "not found" }, 404);
+      if (method === "PATCH") { Object.assign(f, body); return json({ data: { id, attributes: f } }); }
+      if (method === "DELETE") { other.items = other.items.filter((i) => i !== f); return new Response(null, { status: 204 }); }
+    }
     if (method === "GET") return json({ data: items.map((i) => ({ id: i.id, type: "list_item", attributes: { label: i.label, status: i.status } })) });
     if (method === "POST") {
       const it = { id: `s${nextId++}`, label: body.label, status: "pending" };
@@ -86,6 +106,7 @@ let secrets: MemorySecrets;
 beforeEach(() => {
   items = [{ id: "s1", label: "Milk", status: "pending" }, { id: "s2", label: "Bread", status: "completed" }];
   meals = [];
+  extra = {};
   calls = [];
   nextId = 100;
   failWith = null;
@@ -228,4 +249,31 @@ test("disconnect forgets the sign-in and unlinks items but keeps the list", asyn
   assert.equal((await app.connectors.get("skylight").status()).connected, false);
   assert.ok(app.lists.items("grocery", true).length > 0);
   assert.equal(app.db.get("SELECT COUNT(*) n FROM list_items WHERE external_id IS NOT NULL")!.n, 0);
+});
+
+test("other lists sync only when switched on, to a Skylight list of the same name", async () => {
+  await connect();
+  const sp = app.spaces.create({ name: "Beach week" });
+  const packing = app.lists.create(sp.id, sp.slug, "Packing");
+  app.lists.add(packing.key, ["Sunscreen"], "app");
+  await app.skylight.sync();
+  assert.deepEqual(Object.keys(extra), [], "off by default: nothing sent to Skylight");
+  assert.equal(app.skylight.isLinked(packing.key), false);
+
+  await app.skylight.enableList(packing.key);
+  const [remoteId] = Object.keys(extra);
+  assert.equal(extra[remoteId].label, "Packing");
+  assert.deepEqual(extra[remoteId].items.map((i) => i.label), ["Sunscreen"]);
+  assert.equal(app.lists.info(packing.key).sync, true);
+
+  extra[remoteId].items.push({ id: "x1", label: "Towels", status: "pending" });
+  await app.skylight.sync();
+  assert.deepEqual(app.lists.items(packing.key).map((i) => i.text).sort(), ["Sunscreen", "Towels"]);
+  assert.ok(items.every((i) => i.label !== "Towels"), "kept apart from Grocery");
+
+  app.skylight.disableList(packing.key);
+  app.lists.add(packing.key, ["Hats"], "app");
+  await app.skylight.sync();
+  assert.ok(!extra[remoteId].items.some((i) => i.label === "Hats"), "switched off: stays in the app");
+  assert.throws(() => app.skylight.disableList("grocery"), /always syncs/);
 });

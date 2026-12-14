@@ -3,6 +3,9 @@ import { api, subscribe } from './api.ts';
 
 export type Nudge = { id: number; key: string; kind: string; ref: string | null; title: string; body: string; priority: number; dueAt: string; status: string };
 export type Field = { path: string; label: string; type: string; help?: string; options?: { value: string; label: string }[]; min?: number; max?: number };
+export type Space = { id: number; slug: string; name: string; color: string; date: string | null; description: string; occasionKey: string | null; archived: boolean };
+export type ListInfo = { id: number; key: string; title: string; spaceId: number; sync: boolean; open: number; total: number };
+export type Item = { id: number; text: string; done: number; added_by?: string };
 export type Section = { id: string; title: string; description: string; fields: Field[] };
 
 export const app = $state({
@@ -19,8 +22,26 @@ export const app = $state({
 	grocerySync: null as null | { ok: boolean; at: string; error?: string },
 	memoryVersion: 0,
 	plansVersion: 0,
-	mealsVersion: 0
+	mealsVersion: 0,
+	spaces: [] as Space[],
+	listsVersion: 0
 });
+
+export async function refreshSpaces() {
+	app.spaces = await api.get('/api/spaces');
+}
+
+/** "Thu, Dec 31 · 17 days" for a space's date. */
+export function spaceWhen(date: string | null): string {
+	if (!date) return '';
+	const d = new Date(`${date}T12:00:00`);
+	const today = new Date();
+	today.setHours(12, 0, 0, 0);
+	const days = Math.round((d.getTime() - today.getTime()) / 86_400_000);
+	const label = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+	const rel = days === 0 ? 'today' : days === 1 ? 'tomorrow' : days > 0 ? `${days} days` : days === -1 ? 'yesterday' : `${-days} days ago`;
+	return `${label} · ${rel}`;
+}
 
 let toastId = 0;
 export function toast(text: string, undo?: () => void, ms = 6000) {
@@ -58,7 +79,7 @@ export async function boot() {
 	app.isAppWindow = sessionStorage.getItem('appWindow') === '1' || matchMedia('(display-mode: standalone)').matches;
 	try {
 		const b = await api.get('/api/bootstrap');
-		Object.assign(app, { settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, ready: true });
+		Object.assign(app, { settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, spaces: b.spaces ?? [], ready: true });
 		applyAppearance();
 	} catch {
 		app.offline = true;
@@ -73,6 +94,7 @@ export async function boot() {
 		nudges: () => refreshNudges(),
 		list: (d: { list: string; items: any[]; sync?: any }) => {
 			if (d.list === 'grocery') app.grocery = d.items;
+			app.listsVersion++;
 			if (d.sync) app.grocerySync = d.sync;
 		},
 		settings: (s: any) => {
@@ -82,6 +104,7 @@ export async function boot() {
 		usage: (u: any) => (app.usage = u),
 		memory: () => app.memoryVersion++,
 		plans: () => app.plansVersion++,
+		spaces: () => refreshSpaces(),
 		meals: () => app.mealsVersion++,
 		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors)
 	});

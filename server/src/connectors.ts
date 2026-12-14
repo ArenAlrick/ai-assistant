@@ -283,6 +283,7 @@ class SkylightConnector implements Connector {
 function unlinkList(db: Db): void {
   db.run("UPDATE list_items SET external_id=NULL, dirty=0");
   db.run("DELETE FROM list_tombstones");
+  db.run("UPDATE lists SET sync=0, skylight_list_id=NULL");
 }
 
 /** A card for a connector that ships in a later update, so the screen shows the whole plan. */
