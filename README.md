@@ -10,6 +10,10 @@ A personal, always-on AI assistant: its own harness backed by a strong long-term
   - Planning prompts ahead of birthdays, anniversaries and holidays, including couples' holidays like Sweetest Day.
 - **Does real work.** A team of coding agents, plus skills that ship with context, scripts and known gotchas, not just instructions.
 
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for what's built and what's coming next, in order.
+
 ## Install (Linux)
 
 ```bash
