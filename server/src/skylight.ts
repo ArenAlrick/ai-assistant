@@ -179,7 +179,25 @@ export class SkylightApi {
     const body: Record<string, unknown> = { meal_category_id: m.categoryId, date: m.date, summary: m.summary, add_to_grocery_list: false };
     if (m.note) body.note = m.note;
     const doc = await this.request("POST", `/frames/${enc(frameId)}/meals/sittings`, { body });
-    return String(doc?.data?.id);
+    const data = Array.isArray(doc?.data) ? doc!.data[0] : doc?.data;
+    if (data?.id === undefined || data?.id === null) throw new SkylightError("Skylight didn't return an id for the new meal.");
+    return String(data.id);
+  }
+  /** The meals planned between two dates (inclusive), one row per day a meal falls on. */
+  async meals(frameId: string, from: string, to: string): Promise<{ id: string; date: string; summary: string; categoryId: string | null }[]> {
+    const doc = await this.request("GET", `/frames/${enc(frameId)}/meals/sittings`, { query: { date_min: from, date_max: to, include: "meal_category" } });
+    const rows: any[] = Array.isArray(doc?.data) ? doc!.data : doc?.data ? [doc.data] : [];
+    const out: { id: string; date: string; summary: string; categoryId: string | null }[] = [];
+    for (const r of rows) {
+      const a = r.attributes ?? {};
+      const cat = r.relationships?.meal_category?.data?.id ?? a.meal_category_id ?? null;
+      const inst: any[] = Array.isArray(a.instances) && a.instances.length ? a.instances : [a.date];
+      for (const i of inst) {
+        const date = String((typeof i === "object" && i ? i.date ?? i.instance_date ?? i.starts_at : i) ?? "").slice(0, 10);
+        if (date >= from && date <= to) out.push({ id: String(r.id), date, summary: String(a.summary ?? ""), categoryId: cat === null ? null : String(cat) });
+      }
+    }
+    return out;
   }
   async deleteMeal(frameId: string, id: string, date: string): Promise<void> {
     await this.request("DELETE", `/frames/${enc(frameId)}/meals/sittings/${enc(id)}/instances/${enc(date)}`);
@@ -353,8 +371,20 @@ export class SkylightSync {
     }
   }
 
-  /** Puts a week's dinners on Skylight's Meals, one entry per night, with a "Kids:" line when theirs differs. */
-  async sendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined): Promise<{ sent: number }> {
+  /**
+   * Puts a week's dinners on Skylight's Meals, one entry per night, with a "Kids:" line when theirs differs.
+   * Sending the same week again replaces what was sent before. Approving the adults' plan and then the
+   * kids' plan sends the week twice, so this must never leave the first copy behind.
+   */
+  sendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined): Promise<{ sent: number }> {
+    // One send at a time, so two quick approvals can't both add the week.
+    const next = this.mealsChain.then(() => this.doSendMeals(adults, kids));
+    this.mealsChain = next.catch(() => {});
+    return next;
+  }
+  private mealsChain: Promise<unknown> = Promise.resolve();
+
+  private async doSendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined): Promise<{ sent: number }> {
     const cfg = this.config();
     if (!cfg) throw new SkylightError("Skylight isn't connected.");
     const api = this.api();
@@ -362,23 +392,46 @@ export class SkylightSync {
     const dinner = cats.find((c) => /dinner|supper/i.test(c.label)) ?? cats[cats.length - 1];
     if (!dinner) throw new SkylightError("Couldn't find a Dinner category in Skylight's Meals.");
     const weekStart = (adults ?? kids)!.weekStart;
-    // Sending the same week again replaces what was sent before.
-    const prev = this.db.getKv<{ id: string; date: string }[]>(`skylight:meals:${weekStart}`, []);
-    for (const p of prev) await api.deleteMeal(cfg.frameId, p.id, p.date).catch(() => {});
     const dates = [...new Set([...(adults?.days ?? []), ...(kids?.days ?? [])].map((d) => d.date))].sort();
-    const sent: { id: string; date: string }[] = [];
+    const planned: { date: string; summary: string; note: string }[] = [];
     for (const date of dates) {
       const a = adults?.days.find((d) => d.date === date);
       const k = kids?.days.find((d) => d.date === date);
       const summary = a?.meal ?? (k ? `Kids: ${k.meal}` : "");
       if (!summary) continue;
       const kidsLine = a && k && norm(k.meal) !== norm(a.meal) ? `Kids: ${k.meal}` : "";
-      const note = [kidsLine, a?.notes].filter(Boolean).join("\n");
-      const id = await api.addMeal(cfg.frameId, { categoryId: dinner.id, date, summary, note });
-      sent.push({ id, date });
+      planned.push({ date, summary, note: [kidsLine, a?.notes].filter(Boolean).join("\n") });
     }
-    this.db.setKv(`skylight:meals:${weekStart}`, sent);
-    await api.save();
+    // Remove what was sent for this week before: the entries we saved ids for, plus any dinner on
+    // those days with a name we sent (catches copies whose ids were lost, like earlier duplicates).
+    const key = `skylight:meals:${weekStart}`;
+    const prev = this.db.getKv<{ id: string; date: string; summary?: string }[]>(key, []);
+    const ours = new Set(prev.map((p) => p.id));
+    const names = new Set([...prev.map((p) => p.summary), ...planned.map((p) => p.summary)].filter(Boolean).map((n) => norm(n!)));
+    const first = dates[0] ?? weekStart;
+    const last = dates[dates.length - 1] ?? weekStart;
+    const existing = await api.meals(cfg.frameId, first, last);
+    const stale = new Map<string, { id: string; date: string }>();
+    for (const p of prev) stale.set(`${p.id}@${p.date}`, p);
+    for (const m of existing) {
+      const dinnerOrUnknown = m.categoryId === null || m.categoryId === dinner.id;
+      if (ours.has(m.id) || (dinnerOrUnknown && dates.includes(m.date) && names.has(norm(m.summary)))) stale.set(`${m.id}@${m.date}`, m);
+    }
+    for (const p of stale.values()) {
+      await api.deleteMeal(cfg.frameId, p.id, p.date).catch((e) => { if ((e as SkylightError).status !== 404) throw e; });
+    }
+    this.db.setKv(key, []);
+    const sent: { id: string; date: string; summary: string }[] = [];
+    try {
+      for (const p of planned) {
+        const id = await api.addMeal(cfg.frameId, { categoryId: dinner.id, date: p.date, summary: p.summary, note: p.note || undefined });
+        sent.push({ id, date: p.date, summary: p.summary });
+      }
+    } finally {
+      // Saved even if a later add fails, so the next send can clean up the ones that went through.
+      this.db.setKv(key, sent);
+      await api.save();
+    }
     return { sent: sent.length };
   }
 

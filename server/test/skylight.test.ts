@@ -7,6 +7,7 @@ import type { SkylightAuth, Tokens } from "../src/skylight.ts";
 
 type Item = { id: string; label: string; status: string };
 let items: Item[];
+let failMealDeletes = false;
 let extra: Record<string, { label: string; items: Item[] }>; // lists other than Grocery
 let meals: { id: string; date: string; summary: string; note?: string; category: string }[];
 let calls: string[];
@@ -88,7 +89,15 @@ const skylightFetch = async (url: string, init: RequestInit) => {
     meals.push(m);
     return json({ data: { id: m.id } }, 201);
   }
+  if (path === "/frames/f1/meals/sittings" && method === "GET") {
+    const lo = u.searchParams.get("date_min")!, hi = u.searchParams.get("date_max")!;
+    return json({ data: meals.filter((m) => m.date >= lo && m.date <= hi).map((m) => ({
+      id: m.id, type: "meal_sitting", attributes: { summary: m.summary, note: m.note ?? null, date: m.date, instances: [m.date], rrule: null },
+      relationships: { meal_category: { data: { id: m.category, type: "meal_category" } } },
+    })) });
+  }
   const del = path.match(/^\/frames\/f1\/meals\/sittings\/(\w+)\/instances\/([\d-]+)$/);
+  if (del && method === "DELETE" && failMealDeletes) return json({ error: "boom" }, 500);
   if (del && method === "DELETE") { meals = meals.filter((m) => m.id !== del[1]); return new Response(null, { status: 204 }); }
   if (path === "/frames/f1/calendar_events") {
     assert.equal(u.searchParams.get("date_min"), "2027-01-04");
@@ -107,6 +116,7 @@ beforeEach(() => {
   items = [{ id: "s1", label: "Milk", status: "pending" }, { id: "s2", label: "Bread", status: "completed" }];
   meals = [];
   extra = {};
+  failMealDeletes = false;
   calls = [];
   nextId = 100;
   failWith = null;
@@ -231,6 +241,47 @@ test("meals: approved week goes to Skylight's Meals as dinners with a Kids line;
 
   app.settings.update({ "meals.calendarPlan": false });
   assert.match((await app.sendMealsToSkylight("2027-01-03") as any).skipped, /turned off/);
+});
+
+test("meals: approving adults then kids gives one dinner per night, not two", async () => {
+  await connect();
+  app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Salmon" }], "approved");
+  app.meals.save("2027-01-03", "kids", [{ date: "2027-01-04", meal: "Pizza" }, { date: "2027-01-05", meal: "Mac and cheese" }], "approved");
+  // Both approvals arrive at once, like two quick clicks.
+  await Promise.all([app.sendMealsToSkylight("2027-01-03"), app.sendMealsToSkylight("2027-01-03")]);
+  await app.sendMealsToSkylight("2027-01-03");
+  assert.deepEqual(meals.map((m) => [m.date, m.summary, m.note ?? ""]), [
+    ["2027-01-04", "Chicken and rice", "Kids: Pizza"],
+    ["2027-01-05", "Salmon", "Kids: Mac and cheese"],
+  ]);
+});
+
+test("meals: cleans up copies it lost track of, and leaves the family's own meals alone", async () => {
+  await connect();
+  // An earlier send whose ids were never saved, plus meals someone added in Skylight.
+  meals.push(
+    { id: "old1", date: "2027-01-04", summary: "Chicken and rice", category: "d" },
+    { id: "old2", date: "2027-01-05", summary: "Salmon", category: "d" },
+    { id: "fam1", date: "2027-01-05", summary: "Tacos", category: "d" },
+    { id: "fam2", date: "2027-01-04", summary: "Chicken and rice", category: "b" },
+  );
+  app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Salmon" }], "approved");
+  await app.sendMealsToSkylight("2027-01-03");
+  assert.deepEqual(meals.map((m) => [m.id.startsWith("m") ? "new" : m.id, m.date, m.summary]).sort(), [
+    ["fam1", "2027-01-05", "Tacos"],
+    ["fam2", "2027-01-04", "Chicken and rice"],
+    ["new", "2027-01-04", "Chicken and rice"],
+    ["new", "2027-01-05", "Salmon"],
+  ]);
+});
+
+test("meals: a failed delete stops the send instead of adding a second copy", async () => {
+  await connect();
+  app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }], "approved");
+  await app.sendMealsToSkylight("2027-01-03");
+  failMealDeletes = true;
+  await assert.rejects(app.sendMealsToSkylight("2027-01-03"));
+  assert.equal(meals.length, 1);
 });
 
 test("calendar: reads Skylight events with who they're for", async () => {
