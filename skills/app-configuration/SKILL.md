@@ -16,6 +16,13 @@ description: Change any setting by chat (quiet hours, prompt limits, reminder le
   **Settings > Connectors**, the card for the service, and **Connect**. Each step explains
   itself. Use `reference/connectors.md` to answer questions or troubleshoot.
 
+## Spaces and lists
+- Spaces and lists aren't settings: use `create_space`, `create_list` and `move_list_items`.
+- Which lists sync with Skylight is a per-list switch in the Lists tab (a list's ⋯ menu > Sync
+  with Skylight). It's off for new lists. The weekly Grocery list always syncs while Skylight is
+  connected. Point the user there; you can't flip it from chat.
+- Archiving a space: **Archive** on its page. Dated spaces archive themselves a week after.
+
 ## Things you must not change without asking first
 - Turning off automatic memory saves, deleting memories, or changing the backup folder.
 - Raising the monthly spending cap (confirm the new amount).

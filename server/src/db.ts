@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   // 1: initial schema
   `
   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -156,6 +156,32 @@ const MIGRATIONS: string[] = [
     list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
     external_id TEXT NOT NULL
   );
+  `,
+  // 3: Spaces (project-like areas), several lists per space, per-list Skylight sync, space chats and notes
+  `
+  CREATE TABLE spaces (
+    id INTEGER PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#6ba1a7',
+    date TEXT,                                -- YYYY-MM-DD, optional; dated spaces archive a week after
+    description TEXT NOT NULL DEFAULT '',
+    occasion_key TEXT,                        -- set when created by planning a birthday or holiday
+    occasion_year INTEGER,
+    archived INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO spaces(id, slug, name, color, description, created_at)
+    VALUES (1, 'home', 'Home', '#405542', 'Everyday life: the weekly groceries and the household.', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+  ALTER TABLE lists ADD COLUMN space_id INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE lists ADD COLUMN title TEXT NOT NULL DEFAULT '';
+  ALTER TABLE lists ADD COLUMN sync INTEGER NOT NULL DEFAULT 0;   -- 1 = synced with a Skylight list
+  ALTER TABLE lists ADD COLUMN skylight_list_id TEXT;
+  UPDATE lists SET title = upper(substr(name, 1, 1)) || substr(name, 2);
+  ALTER TABLE conversations ADD COLUMN space_id INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE memories ADD COLUMN space_id INTEGER;                -- NULL = about life in general
+  CREATE INDEX conversations_space ON conversations(space_id, closed);
   `,
 ];
 

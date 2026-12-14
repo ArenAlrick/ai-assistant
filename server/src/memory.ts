@@ -5,14 +5,14 @@ import { nowIso } from "./db.ts";
 
 export type Memory = {
   id: number; kind: string; subject: string; content: string; importance: number; pinned: boolean;
-  source: string; createdAt: string; updatedAt: string; useCount: number;
+  source: string; createdAt: string; updatedAt: string; useCount: number; spaceId: number | null;
 };
 
 const STOP = new Set("a an and are as at be but by can do for from has have how i i'm in is it its me my of on or our so that the their them there they this to up us was we what when where which who will with you your".split(" "));
 
 const toMemory = (r: Row): Memory => ({
   id: r.id, kind: r.kind, subject: r.subject, content: r.content, importance: r.importance, pinned: !!r.pinned,
-  source: r.source, createdAt: r.created_at, updatedAt: r.updated_at, useCount: r.use_count,
+  source: r.source, createdAt: r.created_at, updatedAt: r.updated_at, useCount: r.use_count, spaceId: r.space_id ?? null,
 });
 
 /** Turn free text into a safe FTS5 OR-query of prefix terms. */
@@ -46,7 +46,7 @@ export class MemoryStore {
    * Save a memory. If a very similar one exists for the same subject, update it instead of
    * duplicating (the nightly upkeep merges anything this misses).
    */
-  save(input: { content: string; subject?: string; kind?: string; importance?: number; pinned?: boolean; source?: string }, conversationId?: number): { memory: Memory; action: "saved" | "updated" } {
+  save(input: { content: string; subject?: string; kind?: string; importance?: number; pinned?: boolean; source?: string; spaceId?: number | null }, conversationId?: number): { memory: Memory; action: "saved" | "updated" } {
     const content = input.content.trim();
     if (!content) throw new Error("empty memory");
     const subject = (input.subject ?? "").trim();
@@ -60,20 +60,20 @@ export class MemoryStore {
       return { memory: m, action: "updated" };
     }
     const id = this.db.run(
-      "INSERT INTO memories(kind, subject, content, importance, pinned, source, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
-      input.kind ?? "fact", subject, content, clamp(input.importance ?? 0.5), input.pinned ? 1 : 0, input.source ?? "chat", now, now,
+      "INSERT INTO memories(kind, subject, content, importance, pinned, source, created_at, updated_at, space_id) VALUES(?,?,?,?,?,?,?,?,?)",
+      input.kind ?? "fact", subject, content, clamp(input.importance ?? 0.5), input.pinned ? 1 : 0, input.source ?? "chat", now, now, input.spaceId ?? null,
     ).lastId;
     const m = this.get(id)!;
     this.emit("saved", m, conversationId);
     return { memory: m, action: "saved" };
   }
 
-  update(id: number, patch: Partial<Pick<Memory, "content" | "subject" | "kind" | "importance" | "pinned">>): Memory {
+  update(id: number, patch: Partial<Pick<Memory, "content" | "subject" | "kind" | "importance" | "pinned" | "spaceId">>): Memory {
     const cur = this.get(id);
     if (!cur) throw new Error(`no memory ${id}`);
     const next = { ...cur, ...patch };
-    this.db.run("UPDATE memories SET content=?, subject=?, kind=?, importance=?, pinned=?, updated_at=? WHERE id=?",
-      next.content, next.subject, next.kind, clamp(next.importance), next.pinned ? 1 : 0, nowIso(), id);
+    this.db.run("UPDATE memories SET content=?, subject=?, kind=?, importance=?, pinned=?, space_id=?, updated_at=? WHERE id=?",
+      next.content, next.subject, next.kind, clamp(next.importance), next.pinned ? 1 : 0, next.spaceId ?? null, nowIso(), id);
     const m = this.get(id)!;
     this.emit("updated", m);
     return m;
@@ -138,9 +138,10 @@ export class MemoryStore {
        ORDER BY bm25(memories_fts) LIMIT ?`, q, limit).map(toMemory);
   }
 
-  list(opts: { subject?: string; kind?: string; limit?: number } = {}): Memory[] {
+  list(opts: { subject?: string; kind?: string; limit?: number; spaceId?: number } = {}): Memory[] {
     const where = ["archived=0"];
     const params: any[] = [];
+    if (opts.spaceId !== undefined) { where.push("space_id=?"); params.push(opts.spaceId); }
     if (opts.subject) { where.push("subject=?"); params.push(opts.subject); }
     if (opts.kind) { where.push("kind=?"); params.push(opts.kind); }
     return this.db.all(`SELECT * FROM memories WHERE ${where.join(" AND ")} ORDER BY pinned DESC, updated_at DESC LIMIT ?`, ...params, opts.limit ?? 500).map(toMemory);

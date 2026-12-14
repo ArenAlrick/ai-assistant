@@ -128,6 +128,34 @@ test("chat runs tools: saves a memory and adds groceries", async () => {
   assert.equal(hist.filter((m: any) => m.role === "user").length, 3);
 });
 
+test("spaces API: create a space, its list and its own chat", async () => {
+  const sp = (await api("/api/spaces", { method: "POST", body: JSON.stringify({ name: "Lake trip", date: "2027-08-01", color: "#af4931" }) })).body;
+  assert.equal(sp.slug, "lake-trip");
+  const list = (await api("/api/lists", { method: "POST", body: JSON.stringify({ space: "lake-trip", title: "Packing" }) })).body;
+  assert.equal(list.key, "lake-trip:packing");
+  assert.equal(list.sync, false, "Skylight sync is off by default");
+  const key = encodeURIComponent(list.key);
+  await api(`/api/lists/${key}`, { method: "POST", body: JSON.stringify({ items: ["Life jackets"] }) });
+
+  script = [toolCall("add_to_list", { items: ["Bug spray"] }), reply("Added bug spray to Packing.")];
+  const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text: "add bug spray", space: "lake-trip" }) });
+  assert.equal(r.status, 200);
+  const page = (await api("/api/spaces/lake-trip")).body;
+  assert.deepEqual(page.lists[0].items.map((i: any) => i.text), ["Life jackets", "Bug spray"]);
+  assert.ok(!(await api("/api/lists/grocery")).body.some((i: any) => i.text === "Bug spray"), "not on the weekly groceries");
+  const homeChat = (await api("/api/chat")).body.messages.map((m: any) => m.text);
+  assert.ok(!homeChat.includes("add bug spray"), "the space keeps its own conversation");
+  assert.equal((await api("/api/chat?space=lake-trip")).body.messages.filter((m: any) => m.role === "user").length, 1);
+
+  const grouped = (await api("/api/lists")).body;
+  assert.deepEqual(grouped.map((g: any) => g.space.slug), ["home", "lake-trip"]);
+  assert.equal((await api("/api/spaces/lake-trip/archive", { method: "POST", body: JSON.stringify({ archived: true }) })).body.archived, true);
+  assert.ok(!(await api("/api/spaces")).body.some((s: any) => s.slug === "lake-trip"));
+  assert.ok((await api("/api/spaces?all=1")).body.some((s: any) => s.slug === "lake-trip"));
+  assert.equal((await api(`/api/lists/${key}`, { method: "DELETE" })).status, 200);
+  assert.equal((await api("/api/spaces/nowhere")).status, 404);
+});
+
 test("spending cap blocks chat once reached", async () => {
   app.settings.update({ "models.monthlyCapUsd": 0.001 });
   const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text: "hello" }) });

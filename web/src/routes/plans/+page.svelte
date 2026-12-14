@@ -5,7 +5,7 @@
 	import { app, toast } from '#lib/state.svelte.ts';
 
 	type Plan = { status: string; notes: string; checklist: { text: string; done: boolean }[]; budget: string };
-	type Occ = { key: string; name: string; kind: string; date: { y: number; m: number; d: number }; daysLeft: number; detail: string; planningHint: string; plan: Plan };
+	type Occ = { key: string; name: string; kind: string; date: { y: number; m: number; d: number }; daysLeft: number; detail: string; planningHint: string; plan: Plan; space: string | null };
 
 	let occasions = $state<Occ[]>([]);
 	let open = $state<string | null>(null);
@@ -26,7 +26,9 @@
 
 	async function save(o: Occ, patch: Partial<Plan>) {
 		o.plan = { ...o.plan, ...patch };
-		await api.post(`/api/plans/${encodeURIComponent(o.key)}/${o.date.y}`, patch);
+		const r = await api.post(`/api/plans/${encodeURIComponent(o.key)}/${o.date.y}`, patch);
+		if (r.space) o.space = r.space.slug;
+		return r;
 	}
 	function addTask(o: Occ) {
 		if (!newTask.trim()) return;
@@ -37,10 +39,14 @@
 		const checklist = o.plan.checklist.map((c, j) => (j === i ? { ...c, done: !c.done } : c));
 		save(o, { checklist });
 	}
-	function planInChat(o: Occ) {
+	// Starting to plan gives the occasion its own space; planning happens in that space's chat.
+	async function planInChat(o: Occ) {
+		if (!o.space) {
+			const r = await save(o, o.plan.status === 'not_started' || o.plan.status === 'skipped' ? { status: 'planning' } : {});
+			if (r.space) toast(`Made a space for ${o.name}. Its lists and notes stay together there.`);
+		}
 		sessionStorage.setItem('draft', `Let's plan ${o.name}.`);
-		goto('/');
-		toast(`Type or press Send to start planning ${o.name}`);
+		goto(o.space ? `/spaces/${o.space}?tab=Chat` : '/');
 	}
 	const dateLabel = (d: Occ['date']) => new Date(d.y, d.m - 1, d.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 </script>
@@ -76,6 +82,7 @@
 				<div class="row">
 					<button class="primary" onclick={() => planInChat(o)}>Plan in chat</button>
 					<button onclick={() => (open = open === o.key ? null : o.key)}>{open === o.key ? 'Close' : 'Edit'}</button>
+					{#if o.space}<a class="space-link small" href="/spaces/{o.space}">Open space →</a>{/if}
 				</div>
 				{#if open === o.key}
 					<div class="stack edit">
@@ -96,6 +103,7 @@
 
 <style>
 	.head { justify-content: space-between; }
+	.space-link { margin-left: auto; }
 	.top { justify-content: space-between; }
 	.top select { width: auto; }
 	.plan h2 { margin: 0.4rem 0 0.1rem; }

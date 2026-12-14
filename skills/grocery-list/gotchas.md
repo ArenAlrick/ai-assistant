@@ -11,3 +11,8 @@
   the end of the day. Never nag twice.
 - **No carts.** The user shops in person from the list. Kroger or delivery integrations were
   deliberately left out.
+- **Event items aren't groceries.** "Pick up champagne and a charcuterie board for New Year's"
+  is for an event, not the weekly shop, even though it's food. It goes on that space's list. This
+  is the mistake that led to Spaces; when in doubt, ask which list.
+- **Moving keeps one copy.** `move_list_items` removes from one list and adds to the other. Don't
+  call `add_to_list` and `remove_from_list` separately for a move.
