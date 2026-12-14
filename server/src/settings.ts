@@ -92,7 +92,7 @@ export const SCHEMA: Section[] = [
     { path: "meals.planDay", label: "Weekly meal plan day", type: "select", options: DAYS },
     { path: "meals.planTime", label: "Weekly meal plan time", type: "time" },
     { path: "meals.emailPlan", label: "Email the plan and grocery list", type: "toggle" },
-    { path: "meals.calendarPlan", label: "Add meals to the Skylight calendar", type: "toggle" },
+    { path: "meals.calendarPlan", label: "Add dinners to Skylight's Meals", type: "toggle", help: "Sent when you approve the week's plan." },
     { path: "meals.emailTo", label: "Send to", type: "email" },
   ] },
   { id: "models", title: "Models and spending", description: "Which model does each job, and the monthly cap.", fields: [

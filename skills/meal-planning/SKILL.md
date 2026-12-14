@@ -22,8 +22,10 @@ message, never the whole list at once. Save every answer with `save_memory`
    `save_meal_plan` (status "draft"; "approved" once they agree).
 6. On approval, build the grocery list with the grocery-list skill
    (its from-meal-plan reference file).
-7. Delivery: if Settings say email and/or calendar, tell the user it will be sent (those
-   connectors arrive in the next update; until then, the plan is on the Meals tab).
+7. Delivery: saving with status "approved" adds the week's dinners to Skylight's Meals when
+   Skylight is connected and "Add dinners to Skylight's Meals" is on (one entry per night, with a
+   "Kids:" note when the kids eat something different). Check busy nights first with
+   `view_calendar` and suggest quick meals for them. Email arrives with the Google connector.
 
 ## After the week
 - Ask how the new foods went. Save results: "Kids liked teriyaki chicken bites" (subject

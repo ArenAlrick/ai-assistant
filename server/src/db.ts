@@ -148,6 +148,15 @@ const MIGRATIONS: string[] = [
 
   CREATE TABLE sessions (token TEXT PRIMARY KEY, created_at TEXT NOT NULL, last_seen TEXT NOT NULL, device TEXT NOT NULL DEFAULT '');
   `,
+  // 2: Skylight sync: items changed here that still need pushing, and deletions to push
+  `
+  ALTER TABLE list_items ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE list_tombstones (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    external_id TEXT NOT NULL
+  );
+  `,
 ];
 
 export type Row = Record<string, any>;

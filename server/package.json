@@ -3,5 +3,8 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Always-on assistant service. Runs TypeScript directly on Node 24 (type stripping), no build step, no runtime dependencies."
+  "description": "Always-on assistant service (TypeScript on Node 24). Its only dependency is skylight-mcp, used for Skylight sign-in.",
+  "dependencies": {
+    "skylight-mcp": "^1.8.0"
+  }
 }

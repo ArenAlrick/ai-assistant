@@ -4,7 +4,7 @@
 	import { markdown } from '#lib/markdown.ts';
 	import { app, toast } from '#lib/state.svelte.ts';
 
-	type Step = { id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: { name: string; label: string; type: string; placeholder?: string; help?: string }[]; submitLabel?: string };
+	type Step = { id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: { name: string; label: string; type: string; placeholder?: string; help?: string; value?: string; options?: { value: string; label: string }[] }[]; submitLabel?: string };
 	type Status = { connected: boolean; account?: string; detail?: string; error?: string };
 	type Conn = { id: string; name: string; description: string; available: boolean; comingIn: string | null; steps: Step[]; status: Status };
 
@@ -34,8 +34,9 @@
 				wizard.done = r.message ?? 'Connected.';
 				await load();
 			} else if (r.next) {
+				if (r.steps) wizard.conn = { ...wizard.conn, steps: r.steps };
 				wizard.index = wizard.conn.steps.findIndex((s) => s.id === r.next);
-				wizard.inputs = {};
+				wizard.inputs = Object.fromEntries((wizard.conn.steps[wizard.index].inputs ?? []).filter((i) => i.value).map((i) => [i.name, i.value!]));
 			}
 		} catch (e) {
 			wizard.error = (e as Error).message;
@@ -105,7 +106,13 @@
 					{#each step.inputs ?? [] as inp}
 						<div>
 							<label for="wiz-{inp.name}">{inp.label}</label>
-							<input id="wiz-{inp.name}" type={inp.type} placeholder={inp.placeholder} autocomplete="off" bind:value={wizard.inputs[inp.name]} />
+							{#if inp.type === 'select'}
+								<select id="wiz-{inp.name}" bind:value={wizard.inputs[inp.name]}>
+									{#each inp.options ?? [] as o}<option value={o.value}>{o.label}</option>{/each}
+								</select>
+							{:else}
+								<input id="wiz-{inp.name}" type={inp.type} placeholder={inp.placeholder} autocomplete={inp.type === 'password' ? 'current-password' : 'off'} bind:value={wizard.inputs[inp.name]} />
+							{/if}
 							{#if inp.help}<p class="small muted">{inp.help}</p>{/if}
 						</div>
 					{/each}

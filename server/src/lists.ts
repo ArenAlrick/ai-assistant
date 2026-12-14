@@ -1,4 +1,5 @@
-// Lists (the grocery list first). Skylight sync plugs in through the connector layer.
+// Lists (the grocery list first). Skylight sync (skylight.ts) reads the `dirty` flags and
+// tombstones left here to know what to push.
 import type { Db, Row } from "./db.ts";
 import { nowIso } from "./db.ts";
 
@@ -55,7 +56,7 @@ export class Lists {
     for (const ref of refs) {
       const item = typeof ref === "number" ? items.find((i) => i.id === ref) : items.find((i) => norm(i.text) === norm(ref) || norm(i.text).includes(norm(ref)));
       if (!item) continue;
-      this.db.run("UPDATE list_items SET done=?, done_at=? WHERE id=?", done ? 1 : 0, done ? nowIso() : null, item.id);
+      this.db.run("UPDATE list_items SET done=?, done_at=?, dirty=? WHERE id=?", done ? 1 : 0, done ? nowIso() : null, item.external_id ? 1 : 0, item.id);
       hit.push(item.text);
     }
     if (hit.length) this.changed(name);
@@ -67,6 +68,7 @@ export class Lists {
     for (const ref of refs) {
       const item = typeof ref === "number" ? items.find((i) => i.id === ref) : items.find((i) => norm(i.text) === norm(ref));
       if (!item) continue;
+      this.tombstone(item);
       this.db.run("DELETE FROM list_items WHERE id=?", item.id);
       hit.push(item.text);
     }
@@ -74,9 +76,14 @@ export class Lists {
     return hit;
   }
   clearDone(name: string): number {
+    for (const item of this.items(name, true).filter((i) => i.done)) this.tombstone(item);
     const n = this.db.run("DELETE FROM list_items WHERE list_id=? AND done=1", this.listId(name)).changes;
     if (n) this.changed(name);
     return n;
+  }
+  /** Remembers a synced item's removal so the sync can remove it from Skylight too. */
+  private tombstone(item: Row): void {
+    if (item.external_id) this.db.run("INSERT INTO list_tombstones(list_id, external_id) SELECT list_id, external_id FROM list_items WHERE id=?", item.id);
   }
   openCount(name: string): number {
     return (this.db.get("SELECT COUNT(*) n FROM list_items WHERE list_id=? AND done=0", this.listId(name))!.n as number);

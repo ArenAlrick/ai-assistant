@@ -7,6 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize } from "node:path";
 import type { App } from "./app.ts";
 import { SCHEMA } from "./settings.ts";
+import { plainError } from "./skylight.ts";
 import { openDesktopWindow } from "./system.ts";
 import { localDate } from "./time.ts";
 
@@ -91,6 +92,10 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/lists/:name", ({ params, body }) => ({ added: app.lists.add(params.name, [].concat(body?.items ?? []), "app") }));
   route("POST", "/api/lists/:name/check", ({ params, body }) => ({ changed: app.lists.check(params.name, [].concat(body?.ids ?? []).map(Number), body?.done !== false) }));
   route("DELETE", "/api/lists/:name/items/:id", ({ params }) => ({ removed: app.lists.remove(params.name, [num(params.id)]) }));
+  route("POST", "/api/lists/:name/sync", async ({ params }) => {
+    if (params.name !== "grocery" || !app.skylight.config()) return { connected: false };
+    return { connected: true, ...(await app.skylight.sync()) };
+  });
   route("POST", "/api/lists/:name/clear-done", ({ params }) => ({ cleared: app.lists.clearDone(params.name) }));
 
   // --- people, occasions, plans ---
@@ -123,7 +128,37 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
 
   // --- meals ---
   route("GET", "/api/meals", () => app.meals.recent(8));
-  route("POST", "/api/meals/:week/:audience/status", ({ params, body }) => (app.meals.setStatus(params.week, params.audience, String(body?.status)), { ok: true }));
+  route("POST", "/api/meals/:week/:audience/status", async ({ params, body }) => {
+    const status = String(body?.status);
+    app.meals.setStatus(params.week, params.audience, status);
+    if (status !== "approved") return { ok: true };
+    // Approving the plan sends the week's dinners to Skylight (when connected and turned on).
+    try {
+      return { ok: true, skylight: await app.sendMealsToSkylight(params.week) };
+    } catch (e) {
+      return { ok: true, skylight: { error: plainError(e) } };
+    }
+  });
+  route("POST", "/api/meals/:week/send-to-skylight", async ({ params }) => {
+    try {
+      return await app.sendMealsToSkylight(params.week);
+    } catch (e) {
+      return { error: plainError(e) };
+    }
+  });
+
+  // --- calendar ---
+  route("GET", "/api/calendar/events", async ({ query }) => {
+    const from = query.get("from") ?? "";
+    const to = query.get("to") ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new HttpError(400, "from and to must be YYYY-MM-DD");
+    if (!app.skylight.config()) return { connected: false, events: [] };
+    try {
+      return { connected: true, events: await app.skylight.events(from, to, app.settings.get().general.timezone) };
+    } catch (e) {
+      return { connected: true, events: [], error: plainError(e) };
+    }
+  });
 
   // --- settings ---
   route("GET", "/api/settings", () => ({ settings: app.settings.get(), schema: SCHEMA }));

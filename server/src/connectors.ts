@@ -6,11 +6,16 @@ import { nowIso } from "./db.ts";
 import { OpenRouter } from "./llm/openrouter.ts";
 import type { SecretStore } from "./secrets.ts";
 import { DEFAULT_MODEL, FALLBACK_MODEL, type SettingsStore } from "./settings.ts";
+import { plainError, SKYLIGHT_KEYS, SkylightApi, type Fetch, type LoginChallenge, type SkylightAuth, type SkylightSync, type Tokens } from "./skylight.ts";
 
-export type WizardInput = { name: string; label: string; type: "text" | "password" | "email"; placeholder?: string; help?: string };
+export type WizardInput = {
+  name: string; label: string; type: "text" | "password" | "email" | "select";
+  placeholder?: string; help?: string; value?: string; options?: { value: string; label: string }[];
+};
 export type WizardStep = { id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: WizardInput[]; submitLabel?: string };
 export type ConnectorStatus = { connected: boolean; account?: string; detail?: string; error?: string; checkedAt?: string };
-export type SubmitResult = { next?: string; done?: boolean; error?: string; message?: string };
+/** `steps` is sent back when a wizard's steps change as it goes (for example a list to pick from). */
+export type SubmitResult = { next?: string; done?: boolean; error?: string; message?: string; steps?: WizardStep[] };
 
 export interface Connector {
   id: string;
@@ -114,6 +119,172 @@ class OpenRouterConnector implements Connector {
   }
 }
 
+class SkylightConnector implements Connector {
+  id = "skylight";
+  name = "Skylight";
+  description = "Two-way grocery list sync, your Skylight calendar on the Calendar tab, and weekly dinners on Skylight's Meals.";
+  available = true;
+  private db: Db;
+  private secrets: SecretStore;
+  private auth: SkylightAuth;
+  private fetchImpl: Fetch;
+  private sync: SkylightSync;
+  private onChange: () => void;
+  // The sign-in in progress. Nothing replaces the current account until the last step succeeds.
+  private pending: { email: string; password: string; challenge?: LoginChallenge; tokens?: Tokens; options?: { value: string; label: string }[]; suggested?: string } | null = null;
+  constructor(db: Db, secrets: SecretStore, auth: SkylightAuth, fetchImpl: Fetch, sync: SkylightSync, onChange: () => void) {
+    this.db = db;
+    this.secrets = secrets;
+    this.auth = auth;
+    this.fetchImpl = fetchImpl;
+    this.sync = sync;
+    this.onChange = onChange;
+  }
+  steps(): WizardStep[] {
+    const steps: WizardStep[] = [{
+      id: "account",
+      title: "Sign in to Skylight",
+      body: "Use the email and password you use in the Skylight app. They're kept in your desktop keyring on this computer, never in the app's files or the repo.\n\nSkylight doesn't offer an official way for apps to connect, so this uses the same connection its own app uses. If Skylight changes it, sync pauses and your list keeps working here.",
+      inputs: [
+        { name: "email", label: "Skylight email", type: "email", placeholder: "you@example.com" },
+        { name: "password", label: "Skylight password", type: "password" },
+      ],
+      submitLabel: "Sign in",
+    }];
+    if (this.pending?.challenge) steps.push({
+      id: "code",
+      title: "Enter the code Skylight emailed you",
+      body: `Skylight sent a one-time sign-in code to **${this.pending.email}**. It can take a minute to arrive; check spam if you don't see it.`,
+      inputs: [{ name: "code", label: "Code", type: "text", placeholder: "123456" }],
+      submitLabel: "Verify",
+    });
+    steps.push({
+      id: "list",
+      title: "Pick your grocery list",
+      body: "Items added here or in Skylight show up in both places. Checking something off syncs too.",
+      inputs: [{ name: "list", label: "Grocery list", type: "select", options: this.pending?.options ?? [], value: this.pending?.suggested }],
+      submitLabel: "Connect",
+    });
+    return steps;
+  }
+  async submit(stepId: string, inputs: Record<string, string>): Promise<SubmitResult> {
+    try {
+      if (stepId === "account") {
+        const email = (inputs.email ?? "").trim();
+        const password = inputs.password ?? "";
+        if (!email || !password) return { error: "Enter your Skylight email and password." };
+        this.pending = { email, password };
+        try {
+          this.pending.tokens = await this.auth.login(email, password);
+        } catch (e) {
+          const challenge = this.auth.challengeOf(e);
+          if (!challenge) throw e;
+          this.pending.challenge = challenge;
+          return { next: "code", steps: this.steps() };
+        }
+        return this.loadChoices();
+      }
+      if (stepId === "code") {
+        if (!this.pending?.challenge) return { error: "Start again from the sign-in step." };
+        const code = (inputs.code ?? "").replace(/\s+/g, "");
+        if (!code) return { error: "Enter the code from the email." };
+        try {
+          this.pending.tokens = await this.pending.challenge.submit(code);
+        } catch (e) {
+          if (this.auth.isBadCode(e)) return { error: "That code didn't work. Check it and try again, or cancel and sign in again for a new code." };
+          throw e;
+        }
+        return this.loadChoices();
+      }
+      if (stepId === "list") {
+        const p = this.pending;
+        if (!p?.tokens || !p.options) return { error: "Start again from the sign-in step." };
+        const choice = inputs.list || p.suggested;
+        const picked = p.options.find((o) => o.value === choice);
+        if (!picked) return { error: "Pick a list." };
+        const [frameId, listId] = picked.value.split("|");
+        const api = this.apiFor(p);
+        const frames = await api.frames();
+        const lists = await api.lists(frameId);
+        await api.save(); // replaces any earlier Skylight account only now
+        const previous = this.sync.config();
+        if (previous && (previous.frameId !== frameId || previous.listId !== listId)) unlinkList(this.db);
+        this.db.setKv(SKYLIGHT_KEYS.CONFIG_KEY, {
+          account: p.email, frameId, frameName: frames.find((f) => f.id === frameId)?.name ?? "Skylight",
+          listId, listName: lists.find((l) => l.id === listId)?.label ?? "List", connectedAt: nowIso(),
+        });
+        this.pending = null;
+        this.onChange();
+        const st = await this.sync.sync();
+        const counts = st.ok ? ` Synced: ${st.pulled ?? 0} from Skylight, ${st.pushed ?? 0} sent to Skylight.` : ` First sync didn't finish: ${st.error}`;
+        return { done: true, message: `Connected to "${picked.label}".${counts}` };
+      }
+      return { error: "Unknown step." };
+    } catch (e) {
+      return { error: plainError(e) };
+    }
+  }
+  private apiFor(p: { email: string; password: string; tokens?: Tokens }): SkylightApi {
+    return new SkylightApi(this.secrets, this.auth, this.fetchImpl, SkylightApi.sessionFrom(p.email, p.password, p.tokens!));
+  }
+  private async loadChoices(): Promise<SubmitResult> {
+    const p = this.pending!;
+    const api = this.apiFor(p);
+    const frames = await api.frames();
+    if (!frames.length) return { error: "This Skylight account has no frames." };
+    const options: { value: string; label: string }[] = [];
+    for (const f of frames) {
+      const lists = await api.lists(f.id);
+      lists.sort((a, b) => Number(b.kind === "shopping") - Number(a.kind === "shopping"));
+      for (const l of lists) options.push({ value: `${f.id}|${l.id}`, label: frames.length > 1 ? `${l.label} (${f.name})` : l.label });
+    }
+    if (!options.length) return { error: "No lists found in Skylight. Create a grocery list in the Skylight app, then try again." };
+    p.options = options;
+    p.suggested = (options.find((o) => /grocer/i.test(o.label)) ?? options[0]).value;
+    return { next: "list", steps: this.steps() };
+  }
+  async status(): Promise<ConnectorStatus> {
+    const cfg = this.sync.config();
+    if (!cfg) return { connected: false };
+    const st = this.sync.state();
+    return {
+      connected: true,
+      account: cfg.account,
+      detail: `Grocery list: ${cfg.listName}${st?.ok ? ` · last synced ${st.at.slice(0, 16).replace("T", " ")} UTC` : ""}`,
+      error: st && !st.ok ? `Sync paused: ${st.error}` : undefined,
+    };
+  }
+  async test(): Promise<ConnectorStatus> {
+    const cfg = this.sync.config();
+    if (!cfg) return { connected: false, error: "Not connected." };
+    try {
+      const api = new SkylightApi(this.secrets, this.auth, this.fetchImpl);
+      const lists = await api.lists(cfg.frameId);
+      await api.save();
+      const found = lists.some((l) => l.id === cfg.listId);
+      return found
+        ? { connected: true, account: cfg.account, detail: `Working. Grocery list "${cfg.listName}" found.`, checkedAt: nowIso() }
+        : { connected: true, account: cfg.account, error: `The list "${cfg.listName}" is gone from Skylight. Choose Switch account to pick another.`, checkedAt: nowIso() };
+    } catch (e) {
+      return { connected: true, account: cfg.account, error: plainError(e), checkedAt: nowIso() };
+    }
+  }
+  async disconnect(): Promise<void> {
+    await SkylightApi.forget(this.secrets);
+    this.db.setKv(SKYLIGHT_KEYS.CONFIG_KEY, null);
+    this.db.setKv(SKYLIGHT_KEYS.SYNC_KEY, null);
+    unlinkList(this.db);
+    this.pending = null;
+    this.onChange();
+  }
+}
+
+/** Forgets which local items match Skylight items, so a different list starts fresh. Items stay. */
+function unlinkList(db: Db): void {
+  db.run("UPDATE list_items SET external_id=NULL, dirty=0");
+  db.run("DELETE FROM list_tombstones");
+}
+
 /** A card for a connector that ships in a later update, so the screen shows the whole plan. */
 class PlannedConnector implements Connector {
   available = false;
@@ -134,12 +305,14 @@ class PlannedConnector implements Connector {
   async disconnect() {}
 }
 
+export type SkylightDeps = { auth: SkylightAuth; fetch: Fetch; sync: SkylightSync };
+
 export class ConnectorRegistry {
   readonly all: Connector[];
-  constructor(db: Db, secrets: SecretStore, settings: SettingsStore, onKeyChange: () => void, client: (key: string) => OpenRouter = (k) => new OpenRouter(k)) {
+  constructor(db: Db, secrets: SecretStore, settings: SettingsStore, onKeyChange: () => void, client: (key: string) => OpenRouter, skylight: SkylightDeps) {
     this.all = [
       new OpenRouterConnector(db, secrets, settings, onKeyChange, client),
-      new PlannedConnector("skylight", "Skylight", "Two-way grocery list sync, calendar events, and meal plans on the Skylight calendar.", "the next update"),
+      new SkylightConnector(db, secrets, skylight.auth, skylight.fetch, skylight.sync, onKeyChange),
       new PlannedConnector("google", "Google (Calendar and Gmail)", "Read and add calendar events, and email you the weekly menu and grocery list.", "the next update"),
       new PlannedConnector("iphone", "iPhone (Tailscale)", "Reach the assistant from your iPhone, protected by a PIN, with notifications.", "a following update"),
     ];

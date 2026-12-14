@@ -15,6 +15,7 @@ import { Reminders } from "./reminders.ts";
 import type { SecretStore } from "./secrets.ts";
 import { SettingsStore } from "./settings.ts";
 import { Skills } from "./skills.ts";
+import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
 import { localDate, localParts, hhmmToMinutes, ymdStr } from "./time.ts";
@@ -26,6 +27,9 @@ export type AppOptions = {
   llmFactory?: (key: string) => OpenRouter;
   desktopNotifications?: boolean;
   profilePath?: string;
+  /** Test seams for Skylight: its sign-in functions and the fetch used for its API. */
+  skylightAuth?: SkylightAuth;
+  skylightFetch?: Fetch;
 };
 
 export class App {
@@ -41,6 +45,7 @@ export class App {
   readonly events: EventHub;
   readonly secrets: SecretStore;
   readonly connectors: ConnectorRegistry;
+  readonly skylight: SkylightSync;
   readonly assistant: Assistant;
   readonly llmFactory: (key: string) => OpenRouter;
   private timer: NodeJS.Timeout | null = null;
@@ -62,7 +67,13 @@ export class App {
     this.skills = new Skills(o.skillsDir);
     this.spending = new Spending(this.db, this.settings);
     this.events = new EventHub();
-    this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => this.events.emit("connectors", {}), this.llmFactory);
+    const skylightFetch: Fetch = o.skylightFetch ?? ((url, init) => fetch(url, init));
+    const skylightAuth = o.skylightAuth ?? defaultAuth(o.skylightFetch);
+    this.skylight = new SkylightSync(this.db, this.lists, () => new SkylightApi(this.secrets, skylightAuth, skylightFetch), (st) => {
+      this.events.emit("list", { list: "grocery", items: this.lists.items("grocery"), sync: st });
+    });
+    this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => this.events.emit("connectors", {}), this.llmFactory,
+      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight });
     this.assistant = new Assistant(this);
 
     if (this.occasions.importProfile(o.profilePath ?? PROFILE_PATH)) this.events.emit("profile", {});
@@ -71,6 +82,8 @@ export class App {
     this.lists.onChange((list) => {
       this.events.emit("list", { list, items: this.lists.items(list) });
       this.wakeScheduler();
+      // Changes made here go to Skylight right away (and pull its latest while at it).
+      if (list === "grocery" && this.skylight.config()) void this.skylight.sync();
     });
     this.settings.onChange((s) => {
       this.events.emit("settings", s);
@@ -133,6 +146,19 @@ export class App {
     this.db.maintenance();
     this.db.setKv("lastDailyReport", { at: nowIso(), ...report });
     return report;
+  }
+
+  /** Sends a week's approved dinners to Skylight's Meals, when that's turned on in Settings. */
+  async sendMealsToSkylight(weekStart: string): Promise<{ sent: number } | { skipped: string }> {
+    if (!this.skylight.config()) return { skipped: "Skylight isn't connected." };
+    if (!this.settings.get().meals.calendarPlan) return { skipped: "Adding meals to Skylight is turned off in Settings." };
+    const adults = this.meals.get(weekStart, "adults");
+    const kids = this.meals.get(weekStart, "kids");
+    if (!adults && !kids) return { skipped: "There's no meal plan for that week." };
+    const r = await this.skylight.sendMeals(adults, kids);
+    for (const a of ["adults", "kids"]) if (this.meals.get(weekStart, a)) this.meals.setStatus(weekStart, a, "sent");
+    this.events.emit("meals", { weekStart });
+    return r;
   }
 
   backups() {

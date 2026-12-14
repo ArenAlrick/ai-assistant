@@ -10,10 +10,8 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 | # | Feature | Status | What it includes |
 |---|---|---|---|
-| 1 | Desktop check on Zorin | ⏭️ | Confirm the background service, pop-up notifications, login item and Brave app window on the real desktop. Fix anything that's off. |
-| 2 | Skylight connector | ⏭️ | Connect wizard (email and password, pick the frame). Two-way grocery list sync with the Skylight list. Weekly meal plans added to the Skylight calendar. Uses Skylight's unofficial API. |
 | 3 | Google connector | ⏭️ | Sign in with Google. Read Google Calendar into the Calendar tab and reminders. Send meal plans and grocery lists to your own Gmail when email is turned on. |
-| 4 | Calendar tab | ⏭️ | One view of Google Calendar, Skylight and upcoming occasions. Depends on 2 and 3. |
+| 4 | Calendar tab: Google events | ⏭️ | Add Google Calendar events next to the Skylight events already shown. Depends on 3. |
 | 5 | iPhone access | ⏭️ | Reach the app from your iPhone through Tailscale, with a PIN sign-in. Add to Home Screen. Push notifications for reminders. |
 | 6 | Meal planning, end to end | ⏭️ | Weekly planning flow on the Meals tab: adult and kids' plans, the preferences interview, swaps, and a merged grocery list sent to Skylight. |
 | 7 | Coding agents | ⏭️ | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
@@ -40,4 +38,6 @@ _None yet._
 |---|---|
 | Core app: always-on service, memory, reminders for birthdays, anniversary and holidays, grocery list, chat with tools through OpenRouter, Settings, Connectors screen (OpenRouter), six skills, setup and start scripts | [#1](https://github.com/ArenAlrick/ai-assistant/pull/1) |
 | Collapsible left sidebar | [#2](https://github.com/ArenAlrick/ai-assistant/pull/2) |
-| This roadmap | this PR |
+| This roadmap | [#3](https://github.com/ArenAlrick/ai-assistant/pull/3) |
+| 1. Desktop check on Zorin: service, pop-ups, login item and app menu all work | (no code changes) |
+| 2. Skylight connector: sign-in wizard with emailed code, two-way grocery sync (pulls when Lists opens or an item is added), approved dinners to Skylight's Meals with a "Kids:" note, Skylight events on the Calendar tab | this PR |
