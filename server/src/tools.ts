@@ -70,9 +70,15 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
   },
   {
     def: { name: "view_list", description: "Show a list's open items.", parameters: { type: "object", properties: { list: str("default 'grocery'") } } },
-    run: ({ list }, ctx) => {
-      const items = ctx.app.lists.items(list ?? "grocery");
-      return items.length ? items.map((i) => `- ${i.text}`).join("\n") : "The list is empty.";
+    run: async ({ list }, ctx) => {
+      const name = list ?? "grocery";
+      let note = "";
+      if (name === "grocery" && ctx.app.skylight.config()) {
+        const st = await ctx.app.skylight.sync(); // get what the family added in Skylight
+        if (!st.ok) note = `\n(Skylight sync paused: ${st.error})`;
+      }
+      const items = ctx.app.lists.items(name);
+      return (items.length ? items.map((i) => `- ${i.text}`).join("\n") : "The list is empty.") + note;
     },
   },
   {
@@ -144,10 +150,35 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
         }, required: ["date", "meal"] } },
       }, required: ["week_start", "audience", "days"] },
     },
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
       const plan = ctx.app.meals.save(a.week_start, a.audience, a.days.map((d: any) => ({ date: d.date, meal: d.meal, notes: d.notes, isNew: d.is_new, ingredients: d.ingredients })), a.status ?? "draft");
       ctx.app.events.emit("meals", { weekStart: plan.weekStart });
-      return `Saved ${plan.audience} plan for week of ${plan.weekStart} (${plan.status}).`;
+      let extra = "";
+      if (plan.status === "approved") {
+        try {
+          const r = await ctx.app.sendMealsToSkylight(plan.weekStart);
+          extra = "sent" in r ? ` Sent ${r.sent} dinners to Skylight's Meals.` : ` Not sent to Skylight: ${r.skipped}`;
+        } catch (e) {
+          extra = ` Couldn't send to Skylight: ${(e as Error).message}`;
+        }
+      }
+      return `Saved ${plan.audience} plan for week of ${plan.weekStart} (${plan.status}).${extra}`;
+    },
+  },
+  {
+    def: {
+      name: "view_calendar",
+      description: "Read the family's Skylight calendar events between two dates (read-only). Use it to plan around busy nights, or when asked what's coming up.",
+      parameters: { type: "object", properties: { from: str("YYYY-MM-DD, first day"), to: str("YYYY-MM-DD, last day (inclusive)") }, required: ["from", "to"] },
+    },
+    run: async ({ from, to }, ctx) => {
+      if (!ctx.app.skylight.config()) return "Skylight isn't connected, so there's no calendar to read yet.";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return "from and to must be YYYY-MM-DD.";
+      const end = new Date(`${to}T12:00:00Z`);
+      end.setUTCDate(end.getUTCDate() + 1);
+      const events = await ctx.app.skylight.events(from, end.toISOString().slice(0, 10), ctx.app.settings.get().general.timezone);
+      if (!events.length) return `No Skylight events from ${from} to ${to}.`;
+      return events.slice(0, 60).map((e) => `- ${e.allDay ? e.start.slice(0, 10) + " (all day)" : e.start}: ${e.title}${e.who.length ? ` [${e.who.join(", ")}]` : ""}`).join("\n");
     },
   },
   {

@@ -16,6 +16,7 @@ export const app = $state({
 	connectors: [] as { id: string; name: string; connected: boolean }[],
 	toasts: [] as { id: number; text: string; undo?: () => void }[],
 	isAppWindow: false,
+	grocerySync: null as null | { ok: boolean; at: string; error?: string },
 	memoryVersion: 0,
 	plansVersion: 0,
 	mealsVersion: 0
@@ -70,8 +71,9 @@ export async function boot() {
 			if (!app.nudges.some((x) => x.id === n.id)) app.nudges = [n, ...app.nudges];
 		},
 		nudges: () => refreshNudges(),
-		list: (d: { list: string; items: any[] }) => {
+		list: (d: { list: string; items: any[]; sync?: any }) => {
 			if (d.list === 'grocery') app.grocery = d.items;
+			if (d.sync) app.grocerySync = d.sync;
 		},
 		settings: (s: any) => {
 			app.settings = s;

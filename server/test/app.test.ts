@@ -98,7 +98,8 @@ test("OpenRouter connector validates and stores the key, fixing an unknown model
   assert.equal(s.models.chat, "deepseek/deepseek-v4.1-flash", "falls back when the -1214 id isn't offered");
   const list = (await api("/api/connectors")).body;
   assert.equal(list.find((c: any) => c.id === "openrouter").status.connected, true);
-  assert.equal(list.find((c: any) => c.id === "skylight").available, false);
+  assert.equal(list.find((c: any) => c.id === "skylight").available, true);
+  assert.equal(list.find((c: any) => c.id === "google").available, false);
 });
 
 test("chat runs tools: saves a memory and adds groceries", async () => {

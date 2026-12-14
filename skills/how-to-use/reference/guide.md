@@ -22,10 +22,10 @@ checklist. Click a card to edit it, or ask in chat ("let's plan Sweetest Day").
 This week's dinners for the adults and the kids. Ask in chat to plan or change meals.
 
 ## Lists
-The grocery list: add items, check them off, clear checked items.
+The grocery list: add items, check them off, clear checked items. With Skylight connected, it syncs both ways with your Skylight list. Opening this tab or adding an item pulls the latest from Skylight. If Skylight is unreachable, a "sync paused" notice shows and the list keeps working.
 
 ## Calendar
-Shows Skylight and Google events once those connectors are on (next update).
+Shows the next two weeks of your Skylight calendar (read-only) and upcoming birthdays and holidays. Google Calendar comes later.
 
 ## Memory
 Everything the assistant remembers. Search, pin (always used), edit, or delete. The log shows

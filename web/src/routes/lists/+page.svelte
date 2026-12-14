@@ -9,7 +9,24 @@
 	async function load() {
 		items = await api.get('/api/lists/grocery?all=1');
 	}
-	onMount(load);
+	let syncing = $state(false);
+	// Opening the Lists tab pulls the latest from Skylight (the only time it pulls, besides adding items).
+	async function sync() {
+		syncing = true;
+		try {
+			const r = await api.post('/api/lists/grocery/sync');
+			if (r.connected) app.grocerySync = { ok: r.ok, at: r.at, error: r.error };
+		} catch {
+			/* the notice below covers it */
+		} finally {
+			syncing = false;
+		}
+		load();
+	}
+	onMount(() => {
+		load();
+		sync();
+	});
 	$effect(() => {
 		app.grocery;
 		load();
@@ -42,7 +59,16 @@
 
 <div class="page narrow stack">
 	<h1>Grocery list</h1>
-	<p class="small muted">{skylight ? 'Synced with Skylight.' : 'Kept here for now. It will sync with your Skylight list once the Skylight connector arrives in the next update.'}</p>
+	{#if skylight && app.grocerySync && !app.grocerySync.ok}
+		<div class="notice" role="status">
+			<strong>Skylight sync paused.</strong> {app.grocerySync.error} Your list still works here.
+			<button class="ghost small" onclick={sync} disabled={syncing}>{syncing ? 'Trying…' : 'Try again'}</button>
+		</div>
+	{:else if skylight}
+		<p class="small muted">{syncing ? 'Syncing with Skylight…' : 'Synced with Skylight. Changes here show up there, and the latest from Skylight loads when you open this tab.'}</p>
+	{:else}
+		<p class="small muted">Kept here only. <a href="/settings?section=connectors">Connect Skylight</a> to share it with the family's Skylight list.</p>
+	{/if}
 	<form class="row add" onsubmit={(e) => { e.preventDefault(); add(); }}>
 		<input placeholder="Add items, separated by commas" bind:value={text} aria-label="Add items" />
 		<button class="primary" type="submit">Add</button>
@@ -77,4 +103,5 @@
 	.items input { width: 1.1rem; height: 1.1rem; }
 	.done { color: var(--muted); text-decoration: line-through; }
 	h2 { margin: 0; }
+	.notice { background: var(--warm-soft); border-radius: var(--radius-sm); padding: 0.6rem 0.8rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 </style>

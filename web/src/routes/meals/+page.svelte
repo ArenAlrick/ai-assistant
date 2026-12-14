@@ -17,6 +17,7 @@
 		load();
 	});
 
+	const skylight = $derived(app.connectors.find((c) => c.id === 'skylight')?.connected);
 	const weeks = $derived([...new Set(plans.map((p) => p.weekStart))].sort().reverse());
 	const fmtDay = (d: string) => new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
@@ -25,8 +26,9 @@
 		goto('/');
 	}
 	async function approve(p: Plan) {
-		await api.post(`/api/meals/${p.weekStart}/${p.audience}/status`, { status: 'approved' });
-		toast('Approved. Ask in chat to add the ingredients to the grocery list.');
+		const r = await api.post(`/api/meals/${p.weekStart}/${p.audience}/status`, { status: 'approved' });
+		const sk = r.skylight;
+		toast(sk?.sent ? `Approved. ${sk.sent} dinners added to Skylight's Meals.` : sk?.error ? `Approved, but Skylight didn't get it: ${sk.error}` : 'Approved. Ask in chat to add the ingredients to the grocery list.');
 		load();
 	}
 </script>
@@ -40,7 +42,7 @@
 		</div>
 	</div>
 	<p class="muted">Two menus each week: one for the adults and one for the kids, with a couple of new foods to try (marked ✨).
-		{#if app.settings.meals.calendarPlan || app.settings.meals.emailPlan}Approved plans will go to {[app.settings.meals.calendarPlan && 'the Skylight calendar', app.settings.meals.emailPlan && 'your email'].filter(Boolean).join(' and ')} once those connectors are on.{/if}</p>
+		{#if app.settings.meals.calendarPlan && skylight}Approving a plan adds the week's dinners to Skylight's Meals, with a "Kids:" note when their dinner is different.{:else if app.settings.meals.calendarPlan}Connect Skylight to have approved plans added to Skylight's Meals.{/if}</p>
 
 	{#each weeks as w}
 		<h2>Week of {fmtDay(w)}</h2>

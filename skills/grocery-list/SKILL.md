@@ -5,8 +5,9 @@ description: Add, remove, check off and tidy the shared grocery list, run the da
 
 # Grocery list
 
-The shared grocery list is the one the family shops from (in the Skylight app once the Skylight
-connector is on; until then it lives in this app). The user does their own shopping. Never offer
+The shared grocery list is the one the family shops from. When Skylight is connected it syncs
+both ways with the family's Skylight list: items added in Skylight show up here, and changes here
+go to Skylight. `view_list` pulls the latest first. The user does their own shopping. Never offer
 store carts, delivery, or price comparisons.
 
 ## Adding items
