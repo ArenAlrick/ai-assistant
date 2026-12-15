@@ -7,14 +7,13 @@
 	import SettingField from '#lib/components/SettingField.svelte';
 	import Connectors from '#lib/components/Connectors.svelte';
 	import People from '#lib/components/People.svelte';
+	import BackupsPanel from '#lib/components/BackupsPanel.svelte';
 
 	const current = $derived(page.url.searchParams.get('section') ?? 'connectors');
 	const section = $derived(app.schema.find((s) => s.id === current));
-	let backups = $state<{ file: string; bytes: number; at: string }[]>([]);
 	let health = $state<any>(null);
 
 	async function loadExtras() {
-		if (current === 'backups') backups = await api.get('/api/backups');
 		if (current === 'about') health = await api.get('/api/health');
 	}
 	onMount(loadExtras);
@@ -23,11 +22,6 @@
 		loadExtras();
 	});
 
-	async function backupNow() {
-		const r = await api.post('/api/backups/run');
-		toast(r.backupError ? `Backup failed: ${r.backupError}` : 'Backup saved');
-		backups = await api.get('/api/backups');
-	}
 	const nav = $derived([
 		{ id: 'connectors', title: 'Connectors' },
 		...app.schema.map((s) => ({ id: s.id, title: s.title })),
@@ -81,14 +75,7 @@
 			</div>
 			{#if section.id === 'backups'}
 				<br />
-				<div class="card stack">
-					<div class="row"><h3>Recent backups</h3><button onclick={backupNow}>Back up now</button></div>
-					{#each backups as b}
-						<p class="small">{new Date(b.at).toLocaleString()} · {(b.bytes / 1024).toFixed(0)} KB · <span class="muted">{b.file}</span></p>
-					{:else}
-						<p class="small muted">No backups yet. The first one runs tonight.</p>
-					{/each}
-				</div>
+				<BackupsPanel />
 			{/if}
 		{/if}
 	</section>

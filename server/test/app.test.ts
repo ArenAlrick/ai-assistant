@@ -204,9 +204,9 @@ test("duplicate memories are merged", () => {
   assert.equal(b.action, "updated");
 });
 
-test("daily upkeep makes a backup", async () => {
+test("back up now makes a backup", async () => {
   const r = await api("/api/backups/run", { method: "POST" });
-  assert.ok(r.body.backup?.file, JSON.stringify(r.body));
+  assert.ok(r.body.local?.file, JSON.stringify(r.body));
   assert.equal(readdirSync(join(dir, "backups")).filter((f) => f.endsWith(".db")).length, 1);
 });
 

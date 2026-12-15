@@ -49,7 +49,7 @@ export function defaultSettings() {
       warnAtPercent: 80,
     },
     memory: { autoSave: true, showSaved: true, neverStore: [] as string[], chatRetentionDays: 365, turnsPerConversation: 40, idleHoursBeforeSummary: 3 },
-    backups: { folder: "~/AssistantBackups", time: "03:00", keep: 14 },
+    backups: { folder: "~/AssistantBackups", time: "03:00", keep: 14, keepWeekly: 8, keepMonthly: 12 },
     agents: { askBeforePush: true, askBeforePullRequest: true },
   };
 }
@@ -113,10 +113,12 @@ export const SCHEMA: Section[] = [
     { path: "memory.turnsPerConversation", label: "Summarize a chat after this many turns", type: "number", min: 10, max: 200 },
     { path: "memory.idleHoursBeforeSummary", label: "Or after this many idle hours", type: "number", min: 1, max: 48 },
   ] },
-  { id: "backups", title: "Backups", description: "Nightly copy of everything the assistant knows.", fields: [
-    { path: "backups.folder", label: "Backup folder", type: "path", help: "A local folder or a mounted network share." },
+  { id: "backups", title: "Backups", description: "A nightly copy of everything the assistant knows: memories, lists, spaces, plans, settings and your family profile. API keys and passwords aren't included.", fields: [
+    { path: "backups.folder", label: "Backup folder on this computer", type: "path", help: "Every backup goes here first. To also send a copy to a NAS or another computer, set up a network folder below." },
     { path: "backups.time", label: "Backup time", type: "time" },
-    { path: "backups.keep", label: "Backups to keep", type: "number", min: 1, max: 365 },
+    { path: "backups.keep", label: "Nightly backups to keep", type: "number", min: 1, max: 365 },
+    { path: "backups.keepWeekly", label: "Weekly backups to keep in the network folder", type: "number", min: 0, max: 104, help: "The last backup of each week, kept on top of the nightly ones." },
+    { path: "backups.keepMonthly", label: "Monthly backups to keep in the network folder", type: "number", min: 0, max: 120 },
   ] },
   { id: "agents", title: "Coding agents", description: "Rules for the coding team.", fields: [
     { path: "agents.askBeforePush", label: "Ask before pushing", type: "toggle" },

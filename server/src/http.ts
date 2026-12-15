@@ -6,6 +6,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import type { App } from "./app.ts";
+import { describeShare } from "./netshare.ts";
 import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
 import { focusDesktopWindow, openDesktopWindow } from "./system.ts";
@@ -226,8 +227,30 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("GET", "/api/usage", () => app.spending.thisMonth());
   route("GET", "/api/skills", () => app.skills.list());
   route("GET", "/api/skills/:name", ({ params, query }) => ({ text: app.skills.read(params.name, query.get("file") ?? "SKILL.md") }));
-  route("GET", "/api/backups", () => app.backups());
-  route("POST", "/api/backups/run", async () => app.runDaily());
+  route("GET", "/api/backups", () => {
+    const n = app.backups.network();
+    return {
+      local: app.backups.listLocal(), network: n ? { ...n, location: describeShare(n) } : null,
+      status: app.backups.status(), freshInstall: app.backups.freshInstall(), restoredAt: app.db.getKv("backups:restoredAt", null),
+    };
+  });
+  // Listed separately: it can take a few seconds while the network folder connects.
+  route("GET", "/api/backups/network", async () => {
+    try {
+      return { items: await app.backups.listNetwork() };
+    } catch (e) {
+      return { items: [], error: (e as Error).message };
+    }
+  });
+  route("POST", "/api/backups/run", () => app.backups.run());
+  route("POST", "/api/backups/network/test", ({ body }) => app.backups.test(body?.config, body?.password, body?.trustNewServer === true));
+  route("POST", "/api/backups/network", ({ body }) => app.backups.saveNetwork(body?.config, body?.password, body?.trustNewServer === true));
+  route("DELETE", "/api/backups/network", async () => (await app.backups.removeNetwork(), { ok: true }));
+  route("POST", "/api/backups/restore", ({ body }) => {
+    const where = body?.where === "network" ? "network" : "local";
+    return app.backups.restore(where, String(body?.name ?? ""));
+  });
+  route("POST", "/api/backups/fresh/dismiss", () => (app.backups.dismissFreshInstall(), { ok: true }));
   // One desktop window at a time: bring an open one forward instead of opening another.
   route("POST", "/api/desktop/open", () => {
     const focus = focusDesktopWindow();
