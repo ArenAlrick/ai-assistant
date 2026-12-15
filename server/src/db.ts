@@ -122,7 +122,7 @@ export const MIGRATIONS: string[] = [
   CREATE TABLE nudges (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,                 -- idempotency key, e.g. occasion:birthday:sam:2027:60
-    kind TEXT NOT NULL,                       -- grocery | grocery_list | shopping_check | meal_plan | occasion
+    kind TEXT NOT NULL,                       -- grocery | grocery_list | shopping_check | meal_plan | occasion | calendar | event_prep
     ref TEXT,                                 -- occasion key, week start, ...
     title TEXT NOT NULL,
     body TEXT NOT NULL,

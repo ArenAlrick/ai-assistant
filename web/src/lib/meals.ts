@@ -32,7 +32,9 @@ export type Overview = {
 	skylight: boolean;
 };
 export type Undo = { audience: Audience; day: Day | null }[];
-export type NightResult = { week: Week; undo: Undo; published?: { skylight?: { sent?: number; skipped?: string; error?: string; recipesAdded?: string[]; recipeProblem?: string } } };
+export type NightResult = { week: Week; undo: Undo; published?: { skylight?: { sent?: number; skipped?: string; error?: string; recipesAdded?: string[]; recipeProblem?: string }; email?: EmailResult } };
+/** What happened to the plan's email (Google connector). */
+export type EmailResult = { sent?: boolean; to?: string; skipped?: string; error?: string };
 
 export const SKIP_LABEL: Record<string, string> = { out: 'Eating out', leftovers: 'Leftovers', skip: 'No dinner planned' };
 
@@ -43,11 +45,18 @@ export const same = (a?: string, b?: string) => !!a && !!b && a.trim().toLowerCa
 /** One line about what happened on Skylight after a change, or ''. */
 export function skylightNote(p: NightResult['published']): string {
 	const sk = p?.skylight;
-	if (!sk) return '';
+	if (!sk) return emailNote(p?.email);
 	if (sk.error) return ` Skylight didn't get it: ${sk.error}`;
 	if (sk.sent !== undefined) {
 		const r = sk.recipesAdded?.length ? ` Added ${sk.recipesAdded.length === 1 ? 'a recipe' : `${sk.recipesAdded.length} recipes`} to Skylight: ${sk.recipesAdded.join(', ')}.` : '';
-		return ` Skylight updated.${r}${sk.recipeProblem ? ' ' + sk.recipeProblem : ''}`;
+		return ` Skylight updated.${r}${sk.recipeProblem ? ' ' + sk.recipeProblem : ''}${emailNote(p?.email)}`;
 	}
+	return emailNote(p?.email);
+}
+
+/** A sentence about the plan's email, only when one was sent or failed. */
+export function emailNote(e: EmailResult | undefined): string {
+	if (e?.sent) return ` Emailed the plan and grocery list to ${e.to}.`;
+	if (e?.error) return ` The email didn't go out: ${e.error}`;
 	return '';
 }

@@ -1,7 +1,9 @@
 // Tools the model can call during chat. Each returns a short text result the model reads back.
 import type { App } from "./app.ts";
 import type { ToolDef } from "./llm/openrouter.ts";
+import { googleError } from "./google.ts";
 import { SCHEMA } from "./settings.ts";
+import { plainError, type CalendarEvent } from "./skylight.ts";
 import { localDate } from "./time.ts";
 import { HOME_ID } from "./spaces.ts";
 
@@ -251,7 +253,8 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
       ctx.app.events.emit("meals", { weekStart: plan.weekStart });
       let extra = "";
       if (ctx.app.meals.week(plan.weekStart)?.status === "approved") {
-        const r = (await ctx.app.publishMealWeek(plan.weekStart)).skylight;
+        const pub = await ctx.app.publishMealWeek(plan.weekStart);
+        const r = pub.skylight;
         if (r && "sent" in r) {
           extra = ` Sent ${r.sent} dinners to Skylight's Meals.`;
           if (r.recipesAdded?.length) extra += ` Added ${r.recipesAdded.length} new ${r.recipesAdded.length === 1 ? "recipe" : "recipes"} to Skylight: ${r.recipesAdded.join(", ")}.`;
@@ -260,6 +263,9 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
         else if (r && "error" in r) extra = ` Couldn't send to Skylight: ${r.error}`;
         const g = ctx.app.mealGroceryChanges(plan.weekStart);
         if (g.add.length || g.remove.length) extra += ` Grocery list: ${g.add.length} items to add and ${g.remove.length} to remove; the user can review them on the Meals tab, or you can add them with add_to_list.`;
+        const email = pub.email;
+        if (email && "sent" in email) extra += ` Emailed the plan and grocery list to ${email.to}.`;
+        else if (email && "error" in email) extra += ` The email didn't go out: ${email.error}`;
       }
       return `Saved ${plan.audience} plan for week of ${plan.weekStart} (${plan.status}).${extra}`;
     },
@@ -290,17 +296,25 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
   {
     def: {
       name: "view_calendar",
-      description: "Read the family's Skylight calendar events between two dates (read-only). Use it to plan around busy nights, or when asked what's coming up.",
+      description: "Read the family's calendar events (Skylight and the chosen Google calendars) between two dates (read-only). Use it to plan around busy nights, or when asked what's coming up.",
       parameters: { type: "object", properties: { from: str("YYYY-MM-DD, first day"), to: str("YYYY-MM-DD, last day (inclusive)") }, required: ["from", "to"] },
     },
     run: async ({ from, to }, ctx) => {
-      if (!ctx.app.skylight.config()) return "Skylight isn't connected, so there's no calendar to read yet.";
+      const app = ctx.app;
+      if (!app.skylight.config() && !app.google.config()) return "No calendar is connected yet (Skylight or Google, in Settings > Connectors).";
       if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return "from and to must be YYYY-MM-DD.";
       const end = new Date(`${to}T12:00:00Z`);
       end.setUTCDate(end.getUTCDate() + 1);
-      const events = await ctx.app.skylight.events(from, end.toISOString().slice(0, 10), ctx.app.settings.get().general.timezone);
-      if (!events.length) return `No Skylight events from ${from} to ${to}.`;
-      return events.slice(0, 60).map((e) => `- ${e.allDay ? e.start.slice(0, 10) + " (all day)" : e.start}: ${e.title}${e.who.length ? ` [${e.who.join(", ")}]` : ""}`).join("\n");
+      const toExcl = end.toISOString().slice(0, 10);
+      const tz = app.settings.get().general.timezone;
+      const events: CalendarEvent[] = [];
+      const problems: string[] = [];
+      if (app.skylight.config()) await app.skylight.events(from, toExcl, tz).then((e) => events.push(...e), (e) => problems.push(`Skylight: ${plainError(e)}`));
+      if (app.google.config()) await app.google.events(from, toExcl, tz).then((e) => events.push(...e), (e) => problems.push(`Google: ${googleError(e)}`));
+      events.sort((a, b) => a.start.localeCompare(b.start));
+      const note = problems.length ? `\n(Couldn't read ${problems.join("; ")})` : "";
+      if (!events.length) return `No events from ${from} to ${to}.${note}`;
+      return events.slice(0, 80).map((e) => `- ${e.allDay ? e.start.slice(0, 10) + " (all day)" : e.start}: ${e.title}${e.who.length ? ` [${e.who.join(", ")}]` : ""} (${e.source === "google" ? e.calendar ?? "Google" : "Skylight"})`).join("\n") + note;
     },
   },
   {

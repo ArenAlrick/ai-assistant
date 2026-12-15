@@ -208,7 +208,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/meals/:week/approve", ({ params }) => mealsTry(async () => {
     const w = app.meals.approve(week(params.week));
     app.events.emit("meals", { weekStart: w.weekStart });
-    const published = await app.publishMealWeek(w.weekStart);
+    const published = await app.publishMealWeek(w.weekStart, { waitForGrocery: true });
     return { week: app.mealWeekView(app.meals.week(w.weekStart)!), ...published, grocery: app.mealGroceryChanges(w.weekStart) };
   }));
   route("POST", "/api/meals/:week/night", ({ params, body }) => mealsTry(async () => {
@@ -223,6 +223,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter((x) => x.trim()) : []);
     return app.applyMealGrocery(week(params.week), { add: list(body?.add), declined: list(body?.declined), remove: list(body?.remove) });
   }));
+  // Called when the grocery review closes: emails the approved week (never twice for the same plan).
+  route("POST", "/api/meals/:week/email", ({ params }) => mealsTry(() => app.emailMealPlan(week(params.week))));
   route("POST", "/api/meals/:week/feedback", ({ params, body }) => mealsTry(() => {
     const result = String(body?.result);
     if (!["liked", "okay", "refused"].includes(result)) throw new HttpError(400, "result must be liked, okay or refused");
@@ -238,12 +240,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     const status = String(body?.status);
     app.meals.setStatus(params.week, params.audience, status);
     if (status !== "approved") return { ok: true };
-    // Approving the plan sends the week's dinners to Skylight (when connected and turned on).
-    try {
-      return { ok: true, skylight: await app.sendMealsToSkylight(params.week) };
-    } catch (e) {
-      return { ok: true, skylight: { error: plainError(e) } };
-    }
+    // Approving the plan sends the week's dinners to Skylight and emails the plan (each when connected and turned on).
+    return { ok: true, ...(await app.publishMealWeek(params.week)) };
   });
   route("POST", "/api/meals/:week/send-to-skylight", async ({ params }) => {
     try {
@@ -281,6 +279,20 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/connectors/:id/submit", ({ params, body }) => app.connectors.get(params.id).submit(String(body?.step ?? ""), body?.inputs ?? {}));
   route("POST", "/api/connectors/:id/test", ({ params }) => app.connectors.get(params.id).test());
   route("POST", "/api/connectors/:id/disconnect", async ({ params }) => (await app.connectors.get(params.id).disconnect(), { ok: true }));
+  // Google sign-in: the wizard's "Sign in with Google" link starts here, and Google sends the browser back to the callback.
+  const googleRedirect = `http://127.0.0.1:${opts.port}/api/connectors/google/callback`;
+  route("GET", "/api/connectors/google/start", ({ res }) => {
+    try {
+      res.writeHead(302, { Location: app.google.authorizeUrl(googleRedirect), "Cache-Control": "no-store" });
+      res.end();
+    } catch (e) {
+      htmlPage(res, 400, "Google sign-in", (e as Error).message);
+    }
+  });
+  route("GET", "/api/connectors/google/callback", async ({ res, query }) => {
+    const r = await app.google.finishSignIn(query);
+    htmlPage(res, r.ok ? 200 : 400, r.ok ? "Signed in to Google" : "Google sign-in didn't finish", r.message);
+  });
   route("GET", "/api/models", () => app.db.getKv("openrouter:models", { at: null, models: [] }));
 
   // --- usage, skills, backups, desktop ---
@@ -326,6 +338,14 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   const isRemote = (req: IncomingMessage) => {
     const addr = req.socket.remoteAddress ?? "";
     return !!req.headers["x-forwarded-for"] || !!req.headers["tailscale-user-login"] || !(addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1");
+  };
+
+  const htmlPage = (res: ServerResponse, status: number, title: string, message: string) => {
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>` +
+      `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#2C282C;background:#F6F1E7">` +
+      `<h1 style="color:#405542">${esc(title)}</h1><p>${esc(message)}</p></body>`);
   };
 
   const send = (res: ServerResponse, status: number, data: unknown) => {

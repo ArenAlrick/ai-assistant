@@ -4,12 +4,14 @@
 import type { Db } from "./db.ts";
 import { nowIso } from "./db.ts";
 import { OpenRouter } from "./llm/openrouter.ts";
+import { googleError, type Google } from "./google.ts";
 import type { SecretStore } from "./secrets.ts";
 import { DEFAULT_MODEL, FALLBACK_MODEL, type SettingsStore } from "./settings.ts";
 import { plainError, SKYLIGHT_KEYS, SkylightApi, type Fetch, type LoginChallenge, type SkylightAuth, type SkylightSync, type Tokens } from "./skylight.ts";
 
 export type WizardInput = {
-  name: string; label: string; type: "text" | "password" | "email" | "select";
+  /** A "checklist" lets several options be ticked; its value is the ticked values joined by commas. */
+  name: string; label: string; type: "text" | "password" | "email" | "select" | "checklist";
   placeholder?: string; help?: string; value?: string; options?: { value: string; label: string }[];
 };
 export type WizardStep = { id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: WizardInput[]; submitLabel?: string };
@@ -28,6 +30,8 @@ export interface Connector {
   status(): Promise<ConnectorStatus>;
   test(): Promise<ConnectorStatus>;
   disconnect(): Promise<void>;
+  /** An extra button for a connected service that opens the wizard at a later step (e.g. "Change calendars"). */
+  manage?: { label: string; step: string };
 }
 
 class OpenRouterConnector implements Connector {
@@ -286,6 +290,138 @@ function unlinkList(db: Db): void {
   db.run("UPDATE lists SET sync=0, skylight_list_id=NULL");
 }
 
+/** Where Google's one-time setup happens. */
+const GCP = "https://console.cloud.google.com";
+
+class GoogleConnector implements Connector {
+  id = "google";
+  name = "Google (Calendar and Gmail)";
+  description = "Reads the Google calendars you pick for reminders and planning, and emails the weekly menu and grocery list to your Gmail.";
+  available = true;
+  manage = { label: "Change calendars", step: "change-calendars" };
+  private google: Google;
+  private onChange: () => void;
+  constructor(google: Google, onChange: () => void) {
+    this.google = google;
+    this.onChange = onChange;
+  }
+  steps(): WizardStep[] {
+    const p = this.google.pending;
+    const calendars = p?.calendars ?? this.choices ?? [];
+    const chosen = new Set(this.google.config()?.calendars.map((c) => c.id) ?? []);
+    const picked = this.choices && chosen.size ? calendars.filter((c) => chosen.has(c.id)) : calendars.filter((c) => c.suggested);
+    return [
+      {
+        id: "client",
+        title: "Set up Google access (one time, about 10 minutes)",
+        body: [
+          "Google asks every personal app to have its own free Google Cloud project. Sign in there with the Google account whose calendar and Gmail you want to use.",
+          `1. [Create a project](${GCP}/projectcreate) named "AI Assistant" and choose **Create**. Make sure it's the selected project at the top of the page for the next steps.`,
+          `2. Turn on the [Google Calendar API](${GCP}/apis/library/calendar-json.googleapis.com) and the [Gmail API](${GCP}/apis/library/gmail.googleapis.com): open each and choose **Enable**.`,
+          `3. Open [Google Auth Platform](${GCP}/auth/overview) and choose **Get started**. App name "AI Assistant", your Gmail as the support and contact email, audience **External**. Agree and choose **Create**.`,
+          `4. On the [Audience](${GCP}/auth/audience) page, choose **Publish app** and confirm. This keeps Google from signing the app out every 7 days. Google won't review it; that's fine for a personal app.`,
+          `5. On the [Clients](${GCP}/auth/clients) page, choose **Create client**, pick **Desktop app**, name it "AI Assistant", and choose **Create**. Copy the client ID and client secret into the boxes below.`,
+          "Both are kept in your desktop keyring on this computer, never in the app's files or the repo.",
+        ].join("\n"),
+        inputs: [
+          { name: "clientId", label: "Client ID", type: "text", placeholder: "1234-abc.apps.googleusercontent.com", value: p?.clientId ?? this.google.config()?.clientId },
+          { name: "clientSecret", label: "Client secret", type: "password", placeholder: "GOCSPX-...", help: this.google.config() ? "Leave empty to keep the one you saved before." : undefined },
+        ],
+        submitLabel: "Next",
+      },
+      {
+        id: "signin",
+        title: "Sign in with Google",
+        body: [
+          "Choose **Sign in with Google** below. A browser tab opens on Google's sign-in page. Do this on this computer, not on your phone.",
+          "- Pick your Google account.",
+          "- Google says **Google hasn't verified this app**. That's expected for an app you made yourself: choose **Advanced**, then **Go to AI Assistant (unsafe)**.",
+          "- Leave both boxes checked (see your calendars, send email as you) and choose **Continue**.",
+          "When the tab says you're signed in, come back here. This step moves on by itself.",
+          "The app can only read your calendars and send email. It can't read your inbox or change events.",
+        ].join("\n"),
+        link: { label: "Sign in with Google", url: "/api/connectors/google/start" },
+        submitLabel: "I've signed in",
+      },
+      {
+        id: "calendars",
+        title: "Pick your calendars",
+        body: "Reminders and meal planning use the calendars you tick. Google's own Holidays and Birthdays calendars start unticked, because the app already reminds you about those. You can change this later with **Change calendars**.",
+        inputs: [{
+          name: "calendars", label: "Calendars", type: "checklist",
+          options: calendars.map((c) => ({ value: c.id, label: c.primary ? `${c.name} (yours)` : c.name })),
+          value: picked.map((c) => c.id).join(","),
+        }],
+        submitLabel: this.choices ? "Save" : "Connect",
+      },
+    ];
+  }
+  /** Calendars loaded for "Change calendars" (no new sign-in). */
+  private choices: Awaited<ReturnType<Google["calendars"]>> | null = null;
+  async submit(stepId: string, inputs: Record<string, string>): Promise<SubmitResult> {
+    try {
+      if (stepId === "client") {
+        this.choices = null;
+        const clientId = (inputs.clientId ?? "").trim();
+        let clientSecret = (inputs.clientSecret ?? "").trim();
+        if (!clientSecret && this.google.config()) clientSecret = (await this.google.savedClient())?.clientSecret ?? "";
+        if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId)) return { error: "The client ID ends in .apps.googleusercontent.com. Copy it from the Desktop app client you made in step 5." };
+        if (!clientSecret) return { error: "Paste the client secret too." };
+        this.google.startSignIn(clientId, clientSecret);
+        return { next: "signin", steps: this.steps() };
+      }
+      if (stepId === "signin") {
+        const p = this.google.pending;
+        if (!p) return { error: "Start again from the first step." };
+        if (p.error) return { error: p.error };
+        if (!p.auth) return { error: "Choose Sign in with Google and finish in the browser tab first." };
+        return { next: "calendars", steps: this.steps() };
+      }
+      if (stepId === "change-calendars") {
+        if (!this.google.config()) return { error: "Connect Google first." };
+        this.google.pending = null;
+        this.choices = await this.google.calendars();
+        return { next: "calendars", steps: this.steps() };
+      }
+      if (stepId === "calendars") {
+        const ids = (inputs.calendars ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+        if (!ids.length) return { error: "Tick at least one calendar." };
+        const changing = this.choices && !this.google.pending;
+        const cfg = changing ? await this.google.chooseCalendars(ids) : await this.google.completeSignIn(ids);
+        this.choices = null;
+        this.onChange();
+        const names = cfg.calendars.map((c) => c.name).join(", ");
+        return { done: true, message: changing ? `Now reading: ${names}.` : `Connected as ${cfg.account}. Reading: ${names}. Emails go to ${cfg.account} unless you set another address in Settings > Meals and groceries.` };
+      }
+      return { error: "Unknown step." };
+    } catch (e) {
+      return { error: googleError(e) };
+    }
+  }
+  async status(): Promise<ConnectorStatus> {
+    const cfg = this.google.config();
+    if (!cfg) return { connected: false };
+    return { connected: true, account: cfg.account, detail: `Calendars: ${cfg.calendars.map((c) => c.name).join(", ")}` };
+  }
+  async test(): Promise<ConnectorStatus> {
+    const cfg = this.google.config();
+    if (!cfg) return { connected: false, error: "Not connected." };
+    try {
+      const all = await this.google.calendars();
+      const gone = cfg.calendars.filter((c) => !all.some((a) => a.id === c.id));
+      if (gone.length) return { connected: true, account: cfg.account, error: `Can't see ${gone.map((c) => `"${c.name}"`).join(", ")} anymore. Choose Change calendars.`, checkedAt: nowIso() };
+      return { connected: true, account: cfg.account, detail: `Working. Reading ${cfg.calendars.length} ${cfg.calendars.length === 1 ? "calendar" : "calendars"}; email is ready.`, checkedAt: nowIso() };
+    } catch (e) {
+      return { connected: true, account: cfg.account, error: googleError(e), checkedAt: nowIso() };
+    }
+  }
+  async disconnect(): Promise<void> {
+    await this.google.disconnect();
+    this.choices = null;
+    this.onChange();
+  }
+}
+
 /** A card for a connector that ships in a later update, so the screen shows the whole plan. */
 class PlannedConnector implements Connector {
   available = false;
@@ -310,11 +446,11 @@ export type SkylightDeps = { auth: SkylightAuth; fetch: Fetch; sync: SkylightSyn
 
 export class ConnectorRegistry {
   readonly all: Connector[];
-  constructor(db: Db, secrets: SecretStore, settings: SettingsStore, onKeyChange: () => void, client: (key: string) => OpenRouter, skylight: SkylightDeps) {
+  constructor(db: Db, secrets: SecretStore, settings: SettingsStore, onKeyChange: () => void, client: (key: string) => OpenRouter, skylight: SkylightDeps, google: Google) {
     this.all = [
       new OpenRouterConnector(db, secrets, settings, onKeyChange, client),
       new SkylightConnector(db, secrets, skylight.auth, skylight.fetch, skylight.sync, onKeyChange),
-      new PlannedConnector("google", "Google (Calendar and Gmail)", "Read and add calendar events, and email you the weekly menu and grocery list.", "the next update"),
+      new GoogleConnector(google, onKeyChange),
       new PlannedConnector("iphone", "iPhone (Tailscale)", "Reach the assistant from your iPhone, protected by a PIN, with notifications.", "a following update"),
     ];
   }
@@ -326,7 +462,7 @@ export class ConnectorRegistry {
   async describe() {
     return Promise.all(this.all.map(async (c) => ({
       id: c.id, name: c.name, description: c.description, available: c.available, comingIn: c.comingIn ?? null,
-      steps: c.steps(), status: await c.status(),
+      steps: c.steps(), status: await c.status(), manage: c.manage ?? null,
     })));
   }
 }

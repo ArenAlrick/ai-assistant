@@ -99,7 +99,8 @@ test("OpenRouter connector validates and stores the key, fixing an unknown model
   const list = (await api("/api/connectors")).body;
   assert.equal(list.find((c: any) => c.id === "openrouter").status.connected, true);
   assert.equal(list.find((c: any) => c.id === "skylight").available, true);
-  assert.equal(list.find((c: any) => c.id === "google").available, false);
+  assert.equal(list.find((c: any) => c.id === "google").available, true);
+  assert.equal(list.find((c: any) => c.id === "google").status.connected, false);
 });
 
 test("chat runs tools: saves a memory and adds groceries", async () => {

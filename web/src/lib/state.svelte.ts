@@ -17,6 +17,8 @@ export const app = $state({
 	grocery: [] as { id: number; text: string; done: number }[],
 	usage: null as null | { costUsd: number; capUsd: number; percent: number; calls: number },
 	connectors: [] as { id: string; name: string; connected: boolean }[],
+	/** Bumped when a browser sign-in (Google) comes back, so an open Connect wizard can move on. */
+	connectorReturn: { id: '', n: 0 },
 	toasts: [] as { id: number; text: string; undo?: () => void }[],
 	isAppWindow: false,
 	grocerySync: null as null | { ok: boolean; at: string; error?: string },
@@ -107,6 +109,7 @@ export async function boot() {
 		spaces: () => refreshSpaces(),
 		meals: () => app.mealsVersion++,
 		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors),
+		'connector-return': (d: { id: string }) => (app.connectorReturn = { id: d.id, n: app.connectorReturn.n + 1 }),
 		attention: () => {
 			if (app.isAppWindow) callAttention();
 		}

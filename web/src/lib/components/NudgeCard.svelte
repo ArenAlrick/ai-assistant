@@ -6,7 +6,7 @@
 	let { nudge, onanswer }: { nudge: Nudge; onanswer?: (n: Nudge) => void } = $props();
 	let busy = $state(false);
 
-	const icon: Record<string, string> = { grocery: '🛒', grocery_list: '🛒', shopping_check: '🛒', meal_plan: '🍽️', occasion: '🎉', backup: '💾' };
+	const icon: Record<string, string> = { grocery: '🛒', grocery_list: '🛒', shopping_check: '🛒', meal_plan: '🍽️', occasion: '🎉', backup: '💾', calendar: '📅', event_prep: '📋' };
 
 	async function act(action: 'done' | 'dismiss' | 'snooze') {
 		busy = true;
@@ -27,7 +27,7 @@
 	<div class="ic" aria-hidden="true">{icon[nudge.kind] ?? '💬'}</div>
 	<div class="body">
 		<h3>{nudge.title}</h3>
-		<p>{nudge.body}</p>
+		<p class="text">{nudge.body}</p>
 		{#if nudge.kind === 'grocery_list' && app.grocery.length}
 			<p class="small muted">{app.grocery.length} items: {app.grocery.slice(0, 8).map((g) => g.text).join(', ')}{app.grocery.length > 8 ? '…' : ''}</p>
 		{/if}
@@ -48,6 +48,7 @@
 		border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 0.8rem 1rem; box-shadow: var(--shadow);
 	}
 	.ic { font-size: 1.4rem; line-height: 1.2; }
+	.text { white-space: pre-line; }
 	.body { flex: 1; min-width: 0; }
 	h3 { margin: 0 0 0.2rem; }
 	p { margin: 0 0 0.5rem; }
