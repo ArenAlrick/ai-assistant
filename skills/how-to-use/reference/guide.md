@@ -21,7 +21,16 @@ gives the occasion its own space (see Spaces) and opens that space's chat; **Ope
 there later.
 
 ## Meals
-This week's dinners for the adults and the kids. Ask in chat to plan or change meals.
+The week's dinners, Sunday to Saturday: adults in one column, kids in the other, and shared
+dinners across both. **Plan the week** drafts both menus (regular nights like Sunday pizza are
+filled in, busy evenings get ⚡ quick dinners, and there's a prep list for the meal-prep day).
+Each night has **Swap** (three ideas, or type your own), **Same as adults** for the kids, and a
+picker for **Eating out**, **Leftovers** or **No dinner**. **Approve week** adds the dinners to
+Skylight's Meals and opens the grocery review: ingredients added up across meals, pantry basics
+left off, untick what you have. Approved weeks stay editable: a change is saved at once, marked
+"changed", sent to Skylight, and can be undone; if it affects the grocery list, a banner offers a
+review. **Food preferences** holds the interview answers and regular nights. New foods get a
+"How did it go?" card the next week.
 
 ## Lists
 Every list, grouped by space. Each card: check items off, **+ Add item**, **✕** to remove (with

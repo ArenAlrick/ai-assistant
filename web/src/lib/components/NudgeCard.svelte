@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.ts';
 	import { app, refreshNudges, toast, type Nudge } from '#lib/state.svelte.ts';
 
@@ -32,7 +33,8 @@
 		{/if}
 		<div class="row">
 			{#if nudge.kind === 'backup'}<a class="btn primary" href="/settings?section=backups">Open Backups</a>{/if}
-			{#if onanswer}<button class="primary" disabled={busy} onclick={() => onanswer!(nudge)}>Answer</button>{/if}
+			{#if nudge.kind === 'meal_plan'}<button class="primary" disabled={busy} onclick={() => goto('/meals')}>Open Meals</button>
+			{:else if onanswer}<button class="primary" disabled={busy} onclick={() => onanswer!(nudge)}>Answer</button>{/if}
 			<button disabled={busy} onclick={() => act('snooze')}>Snooze</button>
 			<button disabled={busy} onclick={() => act('done')}>Done</button>
 			<button class="ghost" disabled={busy} onclick={() => act('dismiss')}>Dismiss</button>

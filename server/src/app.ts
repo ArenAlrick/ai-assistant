@@ -8,7 +8,23 @@ import { Db, nowIso } from "./db.ts";
 import { EventHub } from "./events.ts";
 import { Lists } from "./lists.ts";
 import { OpenRouter } from "./llm/openrouter.ts";
-import { Meals } from "./meals.ts";
+import { groceryChanges, type GroceryChanges } from "./grocery.ts";
+import { MealPlanner } from "./meal-planner.ts";
+import { MealPreferences } from "./meal-prefs.ts";
+import { Meals, sameMeal, type Audience, type MealDay, type MealWeek, type SkipReason } from "./meals.ts";
+
+export type NightChange = {
+  date: string;
+  action: "set" | "same" | "skip" | "unskip" | "restore";
+  audience?: Audience | "both";
+  meal?: string;
+  notes?: string;
+  ingredients?: string[];
+  isNew?: boolean;
+  quick?: boolean;
+  skip?: SkipReason;
+  restore?: { audience: Audience; day: MealDay | null }[];
+};
 import { MemoryStore } from "./memory.ts";
 import { modelRecipeWriter } from "./recipes.ts";
 import { Occasions } from "./occasions.ts";
@@ -20,7 +36,7 @@ import { HOME_ID, Spaces, type Space } from "./spaces.ts";
 import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
-import { localDate, localParts, hhmmToMinutes, ymdStr } from "./time.ts";
+import { addDays, localDate, localParts, hhmmToMinutes, weekday, ymdStr } from "./time.ts";
 
 export type AppOptions = {
   dbPath: string;
@@ -47,6 +63,8 @@ export class App {
   readonly occasions: Occasions;
   readonly reminders: Reminders;
   readonly meals: Meals;
+  readonly mealPrefs: MealPreferences;
+  readonly mealPlanner: MealPlanner;
   readonly skills: Skills;
   readonly spending: Spending;
   readonly events: EventHub;
@@ -75,6 +93,7 @@ export class App {
     this.occasions = new Occasions(this.db, this.settings);
     this.reminders = new Reminders(this.db, this.settings, this.occasions, this.lists);
     this.meals = new Meals(this.db);
+    this.mealPrefs = new MealPreferences(this.db, this.memory);
     this.skills = new Skills(o.skillsDir);
     this.spending = new Spending(this.db, this.settings);
     this.events = new EventHub();
@@ -86,6 +105,7 @@ export class App {
     this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => this.events.emit("connectors", {}), this.llmFactory,
       { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight });
     this.assistant = new Assistant(this);
+    this.mealPlanner = new MealPlanner(this);
     this.backups = new Backups({
       db: this.db, dbPath: o.dbPath, settings: this.settings, secrets: this.secrets, profilePath, shareFactory: o.shareFactory,
       hooks: {
@@ -215,10 +235,135 @@ export class App {
     const adults = this.meals.get(weekStart, "adults");
     const kids = this.meals.get(weekStart, "kids");
     if (!adults && !kids) return { skipped: "There's no meal plan for that week." };
-    const r = await this.skylight.sendMeals(adults, kids, s.addRecipes ? await this.recipeOptions() : undefined);
+    // Skipped nights (eating out, leftovers) aren't sent.
+    const cooked = (p: typeof adults) => (p ? { ...p, days: p.days.filter((d) => !d.skip && d.meal) } : undefined);
+    const r = await this.skylight.sendMeals(cooked(adults), cooked(kids), s.addRecipes ? await this.recipeOptions() : undefined);
     for (const a of ["adults", "kids"]) if (this.meals.get(weekStart, a)) this.meals.setStatus(weekStart, a, "sent");
     this.events.emit("meals", { weekStart });
     return r;
+  }
+
+  /** The week the Meals tab plans next: the first Sunday on or after today. */
+  mealTargetWeek(now = new Date()): string {
+    const today = localDate(now, this.settings.get().general.timezone);
+    return ymdStr(addDays(today, (7 - weekday(today)) % 7));
+  }
+  /** The Sunday of the week that contains today. */
+  mealCurrentWeek(now = new Date()): string {
+    const today = localDate(now, this.settings.get().general.timezone);
+    return ymdStr(addDays(today, -weekday(today)));
+  }
+
+  /** What a week's dinners would change on the grocery list (see grocery.ts). */
+  mealGroceryChanges(weekStart: string): GroceryChanges {
+    const w = this.meals.week(weekStart);
+    if (!w) throw new Error("There's no plan for that week.");
+    return groceryChanges(mealsForGrocery(w), {
+      pantry: this.settings.get().meals.pantry,
+      added: w.groceryAdded,
+      declined: w.groceryDeclined,
+      listOpen: this.lists.items("grocery").map((i) => String(i.text)),
+    });
+  }
+  /** Adds the ticked items to the grocery list and takes off the ones no longer needed. */
+  applyMealGrocery(weekStart: string, o: { add: string[]; declined: string[]; remove: string[] }): { added: string[]; removed: string[] } {
+    // An item with a new amount replaces the old one: take the old one off too.
+    const changes = this.mealGroceryChanges(weekStart);
+    const picked = new Set(o.add.map((a) => a.toLowerCase()));
+    o = { ...o, remove: [...new Set([...o.remove, ...changes.add.filter((a) => a.replaces && picked.has(a.text.toLowerCase())).map((a) => a.replaces!)])] };
+    const removed = o.remove.length ? this.lists.remove("grocery", o.remove) : [];
+    const added = o.add.length ? this.lists.add("grocery", o.add, "meal plan") : [];
+    // Items skipped as duplicates still count as this week's, so a later change can take them off.
+    this.meals.recordGrocery(weekStart, o.add, o.declined, removed);
+    this.events.emit("meals", { weekStart });
+    return { added, removed };
+  }
+
+  /**
+   * Passes an approved week on after it's approved or changed: dinners to Skylight's Meals (when
+   * connected and turned on). Problems are returned, not thrown, so an edit is never lost.
+   */
+  async publishMealWeek(weekStart: string): Promise<{ skylight?: MealsSent | { skipped: string } | { error: string } }> {
+    const out: { skylight?: MealsSent | { skipped: string } | { error: string } } = {};
+    try {
+      out.skylight = await this.sendMealsToSkylight(weekStart);
+    } catch (e) {
+      out.skylight = { error: (e as Error).message };
+    }
+    return out;
+  }
+
+  /**
+   * Changes one night from the Meals tab or chat. `audience` "both" changes a shared dinner. Returns
+   * what to send back for Undo. In an approved week the change goes on to Skylight right away.
+   */
+  async changeMealNight(weekStart: string, c: NightChange): Promise<{ week: MealWeek; undo: { audience: Audience; day: MealDay | null }[]; published?: Awaited<ReturnType<App["publishMealWeek"]>> }> {
+    const w = this.meals.week(weekStart);
+    if (!w) throw new Error("There's no plan for that week.");
+    const date = c.date;
+    const undo: { audience: Audience; day: MealDay | null }[] = [];
+    const set = (audience: Audience, patch: Partial<MealDay>, replace = false) => undo.push({ audience, day: this.meals.setNight(weekStart, audience, date, patch, { replace }).previous });
+    const clean = (patch: Partial<MealDay>): Partial<MealDay> => ({ fixed: false, feedback: undefined, ...patch });
+    switch (c.action) {
+      case "set": {
+        const meal = (c.meal ?? "").trim();
+        if (!meal) throw new Error("Type a dinner first.");
+        const audience = c.audience ?? "adults";
+        let ingredients = c.ingredients;
+        if (!ingredients) ingredients = await this.mealPlanner.ingredientsFor(meal, audience === "both" ? "everyone" : audience).catch(() => []);
+        const patch = clean({ meal, notes: c.notes ?? "", ingredients, isNew: audience === "kids" && !!c.isNew, quick: !!c.quick, skip: undefined });
+        if (audience === "both") {
+          set("adults", patch);
+          set("kids", { ...patch, ingredients: [], isNew: false });
+        } else set(audience, patch);
+        break;
+      }
+      case "same": {
+        const a = w.adults?.days.find((d) => d.date === date);
+        if (!a?.meal) throw new Error("The adults have no dinner planned that night.");
+        set("kids", clean({ meal: a.meal, notes: a.notes ?? "", ingredients: [], isNew: false, quick: a.quick, skip: undefined }));
+        break;
+      }
+      case "skip":
+        set("adults", { skip: c.skip ?? "skip" });
+        set("kids", { skip: c.skip ?? "skip" });
+        break;
+      case "unskip":
+        set("adults", { skip: undefined });
+        set("kids", { skip: undefined });
+        break;
+      case "restore":
+        for (const u of c.restore ?? []) {
+          if (u.day) this.meals.setNight(weekStart, u.audience, date, u.day, { replace: true });
+          else this.meals.setNight(weekStart, u.audience, date, { meal: "" }, { replace: true });
+        }
+        break;
+      default:
+        throw new Error("Unknown change.");
+    }
+    this.events.emit("meals", { weekStart });
+    const week = this.meals.week(weekStart)!;
+    const published = week.status === "approved" ? await this.publishMealWeek(weekStart) : undefined;
+    return { week: this.meals.week(weekStart)!, undo, published };
+  }
+
+  /** Records how a new food went, on the plan and as a memory for future plans. */
+  mealFeedback(weekStart: string, date: string, feedback: "liked" | "okay" | "refused"): void {
+    const day = this.meals.setFeedback(weekStart, date, feedback);
+    const how = feedback === "liked" ? "liked" : feedback === "okay" ? "were okay with" : "refused";
+    this.memory.save({ content: `Kids ${how} ${day.meal} (new food, week of ${weekStart})`, subject: "kids meals", kind: "episode", importance: 0.6, source: "meals" });
+    this.events.emit("meals", { weekStart });
+  }
+
+  /** Everything the Meals tab shows for one week. */
+  mealWeekView(w: MealWeek) {
+    let grocery: { add: number; remove: number } | null = null;
+    if (w.status === "approved" && w.groceryReviewed) {
+      const c = this.mealGroceryChanges(w.weekStart);
+      const replaced = new Set(c.add.map((a) => a.replaces).filter(Boolean));
+      grocery = { add: c.add.filter((a) => !a.onList).length, remove: c.remove.filter((r) => !replaced.has(r)).length };
+    }
+    return { ...w, groceryPending: grocery };
   }
 
   /** How recipes get written: by the planning model, when OpenRouter is connected. */
@@ -240,4 +385,18 @@ export class App {
     this.events.close();
     this.db.close();
   }
+}
+
+/** The dinners whose ingredients go on the grocery list: skipped nights are left out, and a kids'
+ *  dinner that's the same as the adults' is counted once. */
+export function mealsForGrocery(w: MealWeek): { meal: string; ingredients: string[] }[] {
+  const out: { meal: string; ingredients: string[] }[] = [];
+  for (const a of w.adults?.days ?? []) if (!a.skip && a.meal) out.push({ meal: a.meal, ingredients: a.ingredients ?? [] });
+  for (const k of w.kids?.days ?? []) {
+    if (k.skip || !k.meal) continue;
+    const a = w.adults?.days.find((d) => d.date === k.date);
+    if (a && !a.skip && sameMeal(a.meal, k.meal)) continue;
+    out.push({ meal: k.meal, ingredients: k.ingredients ?? [] });
+  }
+  return out;
 }

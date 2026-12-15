@@ -104,7 +104,7 @@ test("grocery check is daily, shopping check only with open items", () => {
   assert.ok(keys.includes("meal_plan:2026-12-20"));
   const delivered: string[] = [];
   reminders.onDeliver((n) => delivered.push(n.key));
-  reminders.tick(at("2026-12-14T15:00:00Z")); // Monday 10 AM, list is empty
+  reminders.tick(at("2026-12-14T16:00:00Z")); // Monday 11 AM (the grocery-list time), list is empty
   assert.ok(!delivered.includes("shopping_check:2026-12-14"));
   lists.add("grocery", ["milk"]);
   assert.equal(db.get("SELECT status FROM nudges WHERE key='shopping_check:2026-12-14'")!.status, "skipped");

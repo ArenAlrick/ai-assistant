@@ -79,7 +79,7 @@
 			<div class="row head"><h2>This week's dinners</h2><a href="/meals">Meals</a></div>
 			{#each thisWeek as p}
 				<h3 class="small">{p.audience === 'kids' ? 'Kids' : 'Adults'}</h3>
-				{#each p.days as d}<div class="small">{new Date(d.date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}: {d.meal}{d.isNew ? ' ✨' : ''}</div>{/each}
+				{#each p.days as d}<div class="small">{new Date(d.date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}: {d.skip ? ({ out: 'Eating out', leftovers: 'Leftovers', skip: 'No dinner' } as Record<string, string>)[d.skip] : d.meal}{d.isNew ? ' ✨' : ''}</div>{/each}
 			{:else}
 				<p class="muted small">No plan yet. Ask in Chat: "plan dinners for next week".</p>
 			{/each}

@@ -82,11 +82,11 @@ export class Reminders {
         });
       }
       if (wd === DAY_INDEX[s.meals.planDay]) {
-        const weekStart = addDays(day, (7 - wd) % 7 || 7); // the next Sunday
+        const weekStart = addDays(day, (7 - wd) % 7); // the first Sunday on or after the planning day
         created += +this.insert({
           key: `meal_plan:${ymdStr(weekStart)}`, kind: "meal_plan", ref: ymdStr(weekStart),
-          title: "Plan next week's meals?",
-          body: `Want me to draft dinners for the week of ${formatDay(weekStart)}, one menu for the adults and one for the kids?`,
+          title: wd === 0 ? "Plan this week's dinners?" : "Plan next week's dinners?",
+          body: `Want me to draft dinners for the week of ${formatDay(weekStart)}, one menu for the adults and one for the kids? Open the Meals tab to plan, swap and approve.`,
           priority: 3, due: zonedToUtc(day, s.meals.planTime, tz), expires: zonedToUtc(addDays(day, 2), "00:00", tz),
         });
       }

@@ -10,7 +10,7 @@ import { describeShare } from "./netshare.ts";
 import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
 import { focusDesktopWindow, openDesktopWindow } from "./system.ts";
-import { localDate } from "./time.ts";
+import { localDate, ymdStr } from "./time.ts";
 
 type Params = Record<string, string>;
 type Ctx = { req: IncomingMessage; res: ServerResponse; params: Params; query: URLSearchParams; body: any };
@@ -173,7 +173,67 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("DELETE", "/api/memory/:id", ({ params }) => app.memory.delete(num(params.id)) ?? { ok: false });
 
   // --- meals ---
+  // Meal routes report problems as 400s with a plain message the Meals tab can show.
+  const mealsTry = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, (e as Error).message);
+    }
+  };
+  const week = (s: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new HttpError(400, "week must be YYYY-MM-DD");
+    return s;
+  };
   route("GET", "/api/meals", () => app.meals.recent(8));
+  route("GET", "/api/meals/overview", () => {
+    const target = app.mealTargetWeek();
+    return {
+      target, current: app.mealCurrentWeek(),
+      weeks: app.meals.weeks(6).map((w) => app.mealWeekView(w)),
+      // New foods from nights already past that nobody has said how they went.
+      feedbackDue: app.meals.feedbackDue(target, 3).filter((f) => f.date < ymdStr(localDate(new Date(), app.settings.get().general.timezone))),
+      prefsStarted: app.mealPrefs.get().started,
+      skylight: !!app.skylight.config(),
+    };
+  });
+  route("GET", "/api/meals/preferences", () => app.mealPrefs.get());
+  route("POST", "/api/meals/preferences", ({ body }) => mealsTry(() => app.mealPrefs.update(body ?? {})));
+  route("POST", "/api/meals/plan", ({ body }) => mealsTry(async () => {
+    const w = await app.mealPlanner.plan(week(String(body?.weekStart ?? app.mealTargetWeek())));
+    app.events.emit("meals", { weekStart: w.weekStart });
+    return app.mealWeekView(w);
+  }));
+  route("POST", "/api/meals/:week/approve", ({ params }) => mealsTry(async () => {
+    const w = app.meals.approve(week(params.week));
+    app.events.emit("meals", { weekStart: w.weekStart });
+    const published = await app.publishMealWeek(w.weekStart);
+    return { week: app.mealWeekView(app.meals.week(w.weekStart)!), ...published, grocery: app.mealGroceryChanges(w.weekStart) };
+  }));
+  route("POST", "/api/meals/:week/night", ({ params, body }) => mealsTry(async () => {
+    const r = await app.changeMealNight(week(params.week), body ?? {});
+    return { ...r, week: app.mealWeekView(r.week) };
+  }));
+  route("POST", "/api/meals/:week/ideas", ({ params, body }) => mealsTry(async () => ({
+    ideas: await app.mealPlanner.ideas(week(params.week), body?.audience === "kids" ? "kids" : "adults", String(body?.date ?? ""), Array.isArray(body?.exclude) ? body.exclude.map(String) : []),
+  })));
+  route("GET", "/api/meals/:week/grocery", ({ params }) => mealsTry(() => app.mealGroceryChanges(week(params.week))));
+  route("POST", "/api/meals/:week/grocery", ({ params, body }) => mealsTry(() => {
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter((x) => x.trim()) : []);
+    return app.applyMealGrocery(week(params.week), { add: list(body?.add), declined: list(body?.declined), remove: list(body?.remove) });
+  }));
+  route("POST", "/api/meals/:week/feedback", ({ params, body }) => mealsTry(() => {
+    const result = String(body?.result);
+    if (!["liked", "okay", "refused"].includes(result)) throw new HttpError(400, "result must be liked, okay or refused");
+    app.mealFeedback(week(params.week), String(body?.date ?? ""), result as "liked" | "okay" | "refused");
+    return { ok: true };
+  }));
+  route("POST", "/api/meals/:week/prep", ({ params, body }) => mealsTry(() => {
+    app.meals.setPrep(week(params.week), Array.isArray(body?.prep) ? body.prep.map(String) : []);
+    app.events.emit("meals", { weekStart: params.week });
+    return app.mealWeekView(app.meals.week(params.week)!);
+  }));
   route("POST", "/api/meals/:week/:audience/status", async ({ params, body }) => {
     const status = String(body?.status);
     app.meals.setStatus(params.week, params.audience, status);
