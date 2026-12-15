@@ -14,7 +14,11 @@ export type WizardInput = {
   name: string; label: string; type: "text" | "password" | "email" | "select" | "checklist";
   placeholder?: string; help?: string; value?: string; options?: { value: string; label: string }[];
 };
-export type WizardStep = { id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: WizardInput[]; submitLabel?: string };
+export type WizardStep = {
+  id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: WizardInput[]; submitLabel?: string;
+  /** A picture shown under the text, e.g. a QR code (a data: URL). */
+  image?: { src: string; alt: string };
+};
 export type ConnectorStatus = { connected: boolean; account?: string; detail?: string; error?: string; checkedAt?: string };
 /** `steps` is sent back when a wizard's steps change as it goes (for example a list to pick from). */
 export type SubmitResult = { next?: string; done?: boolean; error?: string; message?: string; steps?: WizardStep[] };
@@ -32,6 +36,8 @@ export interface Connector {
   disconnect(): Promise<void>;
   /** An extra button for a connected service that opens the wizard at a later step (e.g. "Change calendars"). */
   manage?: { label: string; step: string };
+  /** Label for running setup again once connected (default "Switch account"). */
+  rerunLabel?: string;
 }
 
 class OpenRouterConnector implements Connector {
@@ -446,12 +452,12 @@ export type SkylightDeps = { auth: SkylightAuth; fetch: Fetch; sync: SkylightSyn
 
 export class ConnectorRegistry {
   readonly all: Connector[];
-  constructor(db: Db, secrets: SecretStore, settings: SettingsStore, onKeyChange: () => void, client: (key: string) => OpenRouter, skylight: SkylightDeps, google: Google) {
+  constructor(db: Db, secrets: SecretStore, settings: SettingsStore, onKeyChange: () => void, client: (key: string) => OpenRouter, skylight: SkylightDeps, google: Google, iphone: Connector) {
     this.all = [
       new OpenRouterConnector(db, secrets, settings, onKeyChange, client),
       new SkylightConnector(db, secrets, skylight.auth, skylight.fetch, skylight.sync, onKeyChange),
       new GoogleConnector(google, onKeyChange),
-      new PlannedConnector("iphone", "iPhone (Tailscale)", "Reach the assistant from your iPhone, protected by a PIN, with notifications.", "a following update"),
+      iphone,
     ];
   }
   get(id: string): Connector {
@@ -462,7 +468,7 @@ export class ConnectorRegistry {
   async describe() {
     return Promise.all(this.all.map(async (c) => ({
       id: c.id, name: c.name, description: c.description, available: c.available, comingIn: c.comingIn ?? null,
-      steps: c.steps(), status: await c.status(), manage: c.manage ?? null,
+      steps: c.steps(), status: await c.status(), manage: c.manage ?? null, rerunLabel: c.rerunLabel ?? null,
     })));
   }
 }

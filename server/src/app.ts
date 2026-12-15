@@ -2,7 +2,7 @@
 // is due (at most an hour), so the idle cost is near zero.
 import { Assistant } from "./assistant.ts";
 import { applyPendingRestore, Backups, type ShareFactory } from "./backup.ts";
-import { PROFILE_PATH } from "./config.ts";
+import { PORT, PROFILE_PATH } from "./config.ts";
 import { ConnectorRegistry } from "./connectors.ts";
 import { Db, nowIso } from "./db.ts";
 import { mealPlanEmail, groceryEmail } from "./email.ts";
@@ -37,10 +37,18 @@ import { Skills } from "./skills.ts";
 import { HOME_ID, Spaces, type Space } from "./spaces.ts";
 import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
+import { IphoneConnector } from "./iphone.ts";
+import { Push, type PushSender } from "./push.ts";
+import { RemoteAccess } from "./remote.ts";
+import { Tailscale, type TailscaleCli } from "./tailscale.ts";
 import { Spending } from "./usage.ts";
 import { addDays, localDate, localParts, hhmmToMinutes, weekday, ymdStr } from "./time.ts";
 
 export type AppOptions = {
+  /** Test seams for iPhone access: the tailscale command and the push sender. */
+  tailscaleCli?: TailscaleCli;
+  pushSender?: PushSender;
+  port?: number;
   dbPath: string;
   skillsDir: string;
   secrets: SecretStore;
@@ -79,6 +87,9 @@ export class App {
   readonly skylight: SkylightSync;
   readonly google: Google;
   readonly assistant: Assistant;
+  readonly remote: RemoteAccess;
+  readonly push: Push;
+  readonly tailscale: Tailscale;
   readonly backups: Backups;
   readonly llmFactory: (key: string) => OpenRouter;
   private timer: NodeJS.Timeout | null = null;
@@ -113,11 +124,18 @@ export class App {
     });
     this.google = new Google(this.db, this.secrets, o.googleFetch ?? ((url, init) => fetch(url, init)));
     this.google.onBrowserReturn(() => this.events.emit("connector-return", { id: "google" }));
-    this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => {
+    this.remote = new RemoteAccess(this.db);
+    this.push = new Push(this.db, this.secrets, o.pushSender);
+    this.tailscale = new Tailscale(o.port ?? PORT, o.tailscaleCli);
+    const onConnectorChange = () => {
       this.events.emit("connectors", {});
       this.calendarPlannedAt = 0; // calendars may have changed: re-plan their reminders
       this.wakeScheduler();
-    }, this.llmFactory, { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight }, this.google);
+    };
+    this.remote.onChange(() => this.events.emit("phones", {}));
+    this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, onConnectorChange, this.llmFactory,
+      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight }, this.google,
+      new IphoneConnector(this.remote, this.tailscale, this.push, onConnectorChange));
     this.assistant = new Assistant(this);
     this.mealPlanner = new MealPlanner(this);
     this.backups = new Backups({
@@ -149,6 +167,12 @@ export class App {
       this.events.emit("nudge", n);
       const s = this.settings.get();
       if (this.notifyDesktop && s.notifications.desktop) notify(n.title, n.body, { appName: s.general.assistantName || "Assistant", sound: s.notifications.sound });
+      // The same reminder goes to every iPhone with notifications on (quiet hours and the daily
+      // limit were already applied when it was delivered).
+      if (s.notifications.phonePush && this.push.count()) {
+        void this.push.send({ title: n.title, body: n.body, url: `/today?nudge=${n.id}`, tag: `nudge-${n.id}`, badge: this.reminders.active().length })
+          .catch((e) => console.error("phone notification failed", e));
+      }
       if (n.kind === "grocery_list") void this.emailGroceryList(n.key.slice("grocery_list:".length));
     });
   }

@@ -4,9 +4,9 @@
 	import { markdown } from '#lib/markdown.ts';
 	import { app, toast } from '#lib/state.svelte.ts';
 
-	type Step = { id: string; title: string; body: string; link?: { label: string; url: string }; inputs?: { name: string; label: string; type: string; placeholder?: string; help?: string; value?: string; options?: { value: string; label: string }[] }[]; submitLabel?: string };
+	type Step = { id: string; title: string; body: string; link?: { label: string; url: string }; image?: { src: string; alt: string }; inputs?: { name: string; label: string; type: string; placeholder?: string; help?: string; value?: string; options?: { value: string; label: string }[] }[]; submitLabel?: string };
 	type Status = { connected: boolean; account?: string; detail?: string; error?: string };
-	type Conn = { id: string; name: string; description: string; available: boolean; comingIn: string | null; steps: Step[]; status: Status; manage: { label: string; step: string } | null };
+	type Conn = { id: string; name: string; description: string; available: boolean; comingIn: string | null; steps: Step[]; status: Status; manage: { label: string; step: string } | null; rerunLabel: string | null };
 
 	let list = $state<Conn[]>([]);
 	let wizard = $state<{ conn: Conn; index: number; inputs: Record<string, string>; error: string; busy: boolean; done: string; loading?: boolean } | null>(null);
@@ -110,7 +110,7 @@
 				{#if c.status.connected}
 					<button onclick={() => test(c)} disabled={testing === c.id}>{testing === c.id ? 'Testing…' : 'Test'}</button>
 					{#if c.manage}<button onclick={() => manage(c)}>{c.manage.label}</button>{/if}
-					<button onclick={() => start(c)}>Switch account</button>
+					<button onclick={() => start(c)}>{c.rerunLabel ?? 'Switch account'}</button>
 					<button class="ghost danger" onclick={() => disconnect(c)}>Disconnect</button>
 				{/if}
 			</div>
@@ -132,6 +132,7 @@
 			{:else}
 				<h2 id="wiz-title">{step.title}</h2>
 				<div class="md">{@html markdown(step.body)}</div>
+				{#if step.image}<img class="qr" src={step.image.src} alt={step.image.alt} width="200" height="200" />{/if}
 				{#if step.link}<p><a class="btn" href={step.link.url} target="_blank" rel="noopener noreferrer">{step.link.label} ↗</a></p>{/if}
 				<form onsubmit={(e) => { e.preventDefault(); submit(); }} class="stack">
 					{#each step.inputs ?? [] as inp}
@@ -170,6 +171,7 @@
 	.conn header { justify-content: space-between; margin-bottom: 0.3rem; }
 	.conn h3 { margin: 0; }
 	.off { opacity: 0.75; }
+	.qr { display: block; margin: 0.5rem auto; border-radius: var(--radius-sm); background: #fff; padding: 0.5rem; }
 	.err { color: var(--danger); }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.4); display: grid; place-items: center; z-index: 40; padding: 1rem; }
 	.dialog { width: min(520px, 100%); }
