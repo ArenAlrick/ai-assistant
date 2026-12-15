@@ -24,8 +24,28 @@ export const app = $state({
 	plansVersion: 0,
 	mealsVersion: 0,
 	spaces: [] as Space[],
-	listsVersion: 0
+	listsVersion: 0,
+	agentsVersion: 0,
+	/** Coding jobs waiting on you (a question, or approval to push or open a pull request). */
+	agentsNeedYou: 0
 });
+
+const NEEDS_YOU = ['waiting', 'ready', 'pushed'];
+let agentsTimer: ReturnType<typeof setTimeout> | null = null;
+/** Recount coding jobs that need you (debounced: jobs change often while they run). */
+export function refreshAgents() {
+	app.agentsVersion++;
+	if (agentsTimer) return;
+	agentsTimer = setTimeout(async () => {
+		agentsTimer = null;
+		try {
+			const jobs: { status: string }[] = await api.get('/api/agents/jobs');
+			app.agentsNeedYou = jobs.filter((j) => NEEDS_YOU.includes(j.status)).length;
+		} catch {
+			/* offline; next event retries */
+		}
+	}, 400);
+}
 
 export async function refreshSpaces() {
 	app.spaces = await api.get('/api/spaces');
@@ -87,6 +107,7 @@ export async function boot() {
 		return;
 	}
 	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
+	refreshAgents();
 	subscribe({
 		nudge: (n: Nudge) => {
 			if (!app.nudges.some((x) => x.id === n.id)) app.nudges = [n, ...app.nudges];
@@ -106,6 +127,8 @@ export async function boot() {
 		plans: () => app.plansVersion++,
 		spaces: () => refreshSpaces(),
 		meals: () => app.mealsVersion++,
+		agents: () => refreshAgents(),
+		'agents-log': () => app.agentsVersion++,
 		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors),
 		attention: () => {
 			if (app.isAppWindow) callAttention();

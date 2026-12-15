@@ -15,7 +15,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 | 4 | Calendar tab: Google events | ⏭️ | Add Google Calendar events next to the Skylight events already shown. Depends on 3. |
 | 5 | iPhone access | ⏭️ | Reach the app from your iPhone through Tailscale, with a PIN sign-in. Add to Home Screen. Push notifications for reminders. |
 | 6 | Meal planning, end to end | ⏭️ | Weekly planning flow on the Meals tab: adult and kids' plans, the preferences interview, swaps, and a merged grocery list sent to Skylight. |
-| 7 | Coding agents | ⏭️ | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
+| 7 | Coding agents | 🔨 | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
 | 8 | Backups to a network location | ⏭️ | Choose any network folder (SMB, NFS, SFTP) for backups, with a test button and restore from backup. |
 
 ## Later

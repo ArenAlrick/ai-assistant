@@ -1,9 +1,10 @@
 // Wires every part together and runs the scheduler: one timer that sleeps until the next reminder
 // is due (at most an hour), so the idle cost is near zero.
+import { CodingTeam, type GitHubOps } from "./agents/team.ts";
 import { Assistant } from "./assistant.ts";
 import { listBackups, runBackup } from "./backup.ts";
 import { PROFILE_PATH } from "./config.ts";
-import { ConnectorRegistry } from "./connectors.ts";
+import { ConnectorRegistry, type GitHubConnectorOps } from "./connectors.ts";
 import { Db, nowIso } from "./db.ts";
 import { EventHub } from "./events.ts";
 import { Lists } from "./lists.ts";
@@ -20,7 +21,7 @@ import { HOME_ID, Spaces, type Space } from "./spaces.ts";
 import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
-import { localDate, localParts, hhmmToMinutes, ymdStr } from "./time.ts";
+import { inQuietHours, localDate, localParts, hhmmToMinutes, ymdStr } from "./time.ts";
 
 export type AppOptions = {
   dbPath: string;
@@ -32,6 +33,10 @@ export type AppOptions = {
   /** Test seams for Skylight: its sign-in functions and the fetch used for its API. */
   skylightAuth?: SkylightAuth;
   skylightFetch?: Fetch;
+  /** Test seams for the coding team: GitHub actions and where scratch copies go. */
+  agentsGithub?: GitHubOps;
+  agentsWorkRoot?: string;
+  githubConnector?: GitHubConnectorOps;
 };
 
 export class App {
@@ -50,6 +55,7 @@ export class App {
   readonly connectors: ConnectorRegistry;
   readonly skylight: SkylightSync;
   readonly assistant: Assistant;
+  readonly agents: CodingTeam;
   readonly llmFactory: (key: string) => OpenRouter;
   private timer: NodeJS.Timeout | null = null;
   private stopped = true; // the scheduler runs only after start()
@@ -77,8 +83,9 @@ export class App {
       this.events.emit("list", { list: "grocery", items: this.lists.items("grocery"), sync: st });
     });
     this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => this.events.emit("connectors", {}), this.llmFactory,
-      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight });
+      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight, github: o.githubConnector });
     this.assistant = new Assistant(this);
+    this.agents = new CodingTeam(this, { github: o.agentsGithub, workRoot: o.agentsWorkRoot });
 
     if (this.occasions.importProfile(o.profilePath ?? PROFILE_PATH)) this.events.emit("profile", {});
 
@@ -101,10 +108,19 @@ export class App {
     });
   }
 
-  /** Start the scheduler loop. */
+  /** Start the scheduler loop and any coding jobs waiting in line. */
   start(): void {
     this.stopped = false;
     this.wakeScheduler();
+    this.agents.pump();
+  }
+
+  /** A desktop pop-up for something that needs you, held back during quiet hours (the app still shows it). */
+  alert(title: string, body: string): void {
+    const s = this.settings.get();
+    if (!this.notifyDesktop || !s.notifications.desktop) return;
+    if (inQuietHours(new Date(), s.general.timezone, s.notifications.quietStart, s.notifications.quietEnd)) return;
+    notify(title, body, { appName: s.general.assistantName || "Assistant", sound: s.notifications.sound });
   }
 
   /** Run a scheduler tick now and re-arm the timer for the next due time. */

@@ -222,6 +222,41 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/connectors/:id/disconnect", async ({ params }) => (await app.connectors.get(params.id).disconnect(), { ok: true }));
   route("GET", "/api/models", () => app.db.getKv("openrouter:models", { at: null, models: [] }));
 
+  // --- coding team ---
+  route("GET", "/api/agents/status", async () => {
+    const gh = await app.connectors.get("github").status();
+    return { ...app.agents.status(), github: { signedIn: gh.connected, login: gh.account ?? null, detail: gh.detail ?? null } };
+  });
+  route("GET", "/api/agents/projects", () => app.agents.projects());
+  route("GET", "/api/agents/jobs", () => app.agents.list());
+  route("POST", "/api/agents/jobs", ({ body }) => {
+    try {
+      return app.agents.create({ request: String(body?.request ?? ""), project: body?.project, newProject: body?.newProject });
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+  });
+  route("GET", "/api/agents/jobs/:id", async ({ params }) => {
+    const id = num(params.id);
+    return { job: app.agents.get(id), log: app.agents.log(id), files: await app.agents.files(id) };
+  });
+  const jobAction = (name: string, fn: (id: number, body: any) => unknown) =>
+    route("POST", `/api/agents/jobs/:id/${name}`, async ({ params, body }) => {
+      try {
+        return await fn(num(params.id), body ?? {});
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    });
+  jobAction("answer", (id, b) => app.agents.answer(id, { choice: String(b.choice ?? ""), text: b.text ? String(b.text) : undefined }));
+  jobAction("cancel", (id) => app.agents.cancel(id));
+  jobAction("resume", (id) => app.agents.resume(id));
+  jobAction("changes", (id, b) => app.agents.requestChanges(id, String(b.text ?? "")));
+  jobAction("push", (id) => app.agents.approvePush(id));
+  jobAction("pull-request", (id) => app.agents.approvePullRequest(id));
+  jobAction("keep-local", (id) => app.agents.keepLocal(id));
+  jobAction("discard", (id) => app.agents.discard(id));
+
   // --- usage, skills, backups, desktop ---
   route("GET", "/api/usage", () => app.spending.thisMonth());
   route("GET", "/api/skills", () => app.skills.list());

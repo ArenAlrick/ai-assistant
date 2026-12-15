@@ -46,6 +46,7 @@ Your personal details (family, dates, email) never go in this repo. They live in
 | Desktop window | Brave (or another Chromium browser) in app mode | No extra runtime; a Tauri app can come later |
 | Autostart | systemd user service plus a login item | Starts at login on Linux |
 | Skills | `skills/<name>/SKILL.md` plus reference files, scripts and gotchas | The assistant reads them when a task needs them |
+| Coding agents | Lead, Coder, Tester and Reviewer model loops; one git worktree and branch per job; commands in a bubblewrap sandbox; pushes and pull requests through the GitHub CLI after you approve | Your own copy is never touched and nothing leaves the computer without your OK |
 
 ## For developers
 

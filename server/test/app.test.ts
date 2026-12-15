@@ -52,6 +52,7 @@ before(async () => {
   app = new App({
     dbPath: join(dir, "a.db"), skillsDir: join(REPO_ROOT, "skills"), secrets: new MemorySecrets(),
     llmFactory: (k) => new OpenRouter(k, fakeFetch), desktopNotifications: false, profilePath: profile,
+    githubConnector: { status: async () => ({ installed: true, signedIn: false }), startLogin: async () => { throw new Error("no"); }, logout: async () => {} },
   });
   app.settings.update({ "backups.folder": join(dir, "backups") });
   server = createHttpServer(app, { port: PORT, webDir: join(dir, "no-web"), version: "test" });
@@ -233,4 +234,16 @@ test("launching again with the desktop window open doesn't open a second one", a
   tab.abort();
   for (let i = 0; i < 20 && (await health()) > 0; i++) await new Promise((r) => setTimeout(r, 25));
   assert.equal(await health(), 0);
+});
+
+test("the coding team's API and the GitHub connector are there", async () => {
+  assert.deepEqual((await api("/api/agents/jobs")).body, []);
+  const st = (await api("/api/agents/status")).body;
+  assert.equal(typeof st.sandbox, "boolean");
+  assert.equal(st.github.signedIn, false);
+  const bad = await api("/api/agents/jobs", { method: "POST", body: JSON.stringify({ request: "x", project: "/etc" }) });
+  assert.equal(bad.status, 400);
+  const gh = (await api("/api/connectors")).body.find((c: any) => c.id === "github");
+  assert.equal(gh.available, true);
+  assert.equal(gh.status.connected, false);
 });

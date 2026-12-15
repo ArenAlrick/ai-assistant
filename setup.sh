@@ -6,7 +6,8 @@
 #   ./setup.sh --no-start               install but don't start or open the window
 #
 # What it does:
-#   1. Installs system tools (pop-up notifications, keyring access, curl, window raising) with apt.
+#   1. Installs system tools (pop-up notifications, keyring access, curl, window raising, the GitHub CLI
+#      and a sandbox for the coding team) with apt.
 #   2. Installs Node.js 24 with nvm if it isn't there yet.
 #   3. Installs packages and builds the web app and the service.
 #   4. Copies your profile (if given) to ~/.config/ai-assistant/profile.json. It never goes in the repo.
@@ -49,6 +50,7 @@ command -v secret-tool >/dev/null || need+=(libsecret-tools)
 command -v curl >/dev/null || need+=(curl)
 command -v git >/dev/null || need+=(git)
 command -v wmctrl >/dev/null || need+=(wmctrl)   # brings the open window to the front
+command -v bwrap >/dev/null || need+=(bubblewrap) # sandbox for the coding team's commands
 if ((${#need[@]})); then
   if command -v apt-get >/dev/null; then
     echo "    Installing: ${need[*]} (your password may be asked)"
@@ -59,6 +61,23 @@ if ((${#need[@]})); then
   fi
 else
   echo "    All present."
+fi
+
+# GitHub CLI: the coding team pushes and opens pull requests with your GitHub sign-in (after you approve).
+# Installed from GitHub's own package repository, as https://github.com/cli/cli/blob/trunk/docs/install_linux.md says.
+if ! command -v gh >/dev/null; then
+  if command -v apt-get >/dev/null; then
+    echo "    Installing the GitHub CLI (your password may be asked)"
+    {
+      sudo mkdir -p -m 755 /etc/apt/keyrings \
+      && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null \
+      && sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+      && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null \
+      && sudo apt-get update -qq && sudo apt-get install -y -qq gh
+    } || warn "Couldn't install the GitHub CLI. The coding team works without it but can't push. Try: sudo apt-get install gh"
+  else
+    warn "Install the GitHub CLI (gh) so the coding team can push: https://cli.github.com"
+  fi
 fi
 
 # 2. Node.js --------------------------------------------------------------------------------

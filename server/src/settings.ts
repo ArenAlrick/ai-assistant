@@ -44,13 +44,23 @@ export function defaultSettings() {
       chat: DEFAULT_MODEL,
       planning: DEFAULT_MODEL,
       coding: DEFAULT_MODEL,
+      codingLead: DEFAULT_MODEL,
+      codingTester: DEFAULT_MODEL,
+      codingReviewer: DEFAULT_MODEL,
       memory: DEFAULT_MODEL,
       monthlyCapUsd: 25,
       warnAtPercent: 80,
     },
     memory: { autoSave: true, showSaved: true, neverStore: [] as string[], chatRetentionDays: 365, turnsPerConversation: 40, idleHoursBeforeSummary: 3 },
     backups: { folder: "~/AssistantBackups", time: "03:00", keep: 14 },
-    agents: { askBeforePush: true, askBeforePullRequest: true },
+    agents: {
+      askBeforePush: true,
+      askBeforePullRequest: true,
+      folders: ["~/Code", "~/Claude"],
+      commands: "free" as "free" | "installs" | "every",
+      jobBudgetUsd: 3,
+      maxFixRounds: 3,
+    },
   };
 }
 export type Settings = ReturnType<typeof defaultSettings>;
@@ -100,7 +110,10 @@ export const SCHEMA: Section[] = [
   { id: "models", title: "Models and spending", description: "Which model does each job, and the monthly cap.", fields: [
     { path: "models.chat", label: "Chat model", type: "text", help: "Any OpenRouter model id." },
     { path: "models.planning", label: "Planning model", type: "text" },
-    { path: "models.coding", label: "Coding agents model", type: "text" },
+    { path: "models.codingLead", label: "Coding team: Lead (plans the work)", type: "text" },
+    { path: "models.coding", label: "Coding team: Coder", type: "text" },
+    { path: "models.codingTester", label: "Coding team: Tester", type: "text" },
+    { path: "models.codingReviewer", label: "Coding team: Reviewer", type: "text" },
     { path: "models.memory", label: "Memory upkeep model", type: "text" },
     { path: "models.monthlyCapUsd", label: "Monthly cap (USD)", type: "number", min: 0, max: 1000 },
     { path: "models.warnAtPercent", label: "Warn at (% of cap)", type: "number", min: 10, max: 100 },
@@ -118,7 +131,15 @@ export const SCHEMA: Section[] = [
     { path: "backups.time", label: "Backup time", type: "time" },
     { path: "backups.keep", label: "Backups to keep", type: "number", min: 1, max: 365 },
   ] },
-  { id: "agents", title: "Coding agents", description: "Rules for the coding team.", fields: [
+  { id: "agents", title: "Coding agents", description: "Rules for the coding team on the Agents tab.", fields: [
+    { path: "agents.folders", label: "Folders the team may work in", type: "textList", help: "Projects outside these folders are off-limits. New projects are made in the first one." },
+    { path: "agents.commands", label: "Running commands", type: "select", options: [
+      { value: "free", label: "Run freely inside the job's copy" },
+      { value: "installs", label: "Ask before installing packages" },
+      { value: "every", label: "Ask before every command" },
+    ], help: "Agents never use sudo, never push, and never touch files outside the project." },
+    { path: "agents.jobBudgetUsd", label: "Spending limit per job (USD)", type: "number", min: 0.5, max: 100, help: "The job pauses and asks when it reaches this. All jobs count toward the monthly cap." },
+    { path: "agents.maxFixRounds", label: "Fix rounds before asking you", type: "number", min: 1, max: 10 },
     { path: "agents.askBeforePush", label: "Ask before pushing", type: "toggle" },
     { path: "agents.askBeforePullRequest", label: "Ask before opening a pull request", type: "toggle" },
   ] },
