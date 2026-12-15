@@ -38,6 +38,11 @@ export class Reminders {
     this.listeners.push(fn);
   }
 
+  /** A one-off alert (for example a failed backup). Delivered like any nudge, after quiet hours. */
+  alert(a: { key: string; kind: string; title: string; body: string; priority?: number }, now: Date = new Date()): boolean {
+    return this.insert({ ...a, priority: a.priority ?? 3, due: now });
+  }
+
   private insert(d: Draft): boolean {
     return this.db.run(
       `INSERT OR IGNORE INTO nudges(key, kind, ref, title, body, priority, due_at, expires_at, condition) VALUES(?,?,?,?,?,?,?,?,?)`,

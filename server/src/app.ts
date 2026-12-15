@@ -1,7 +1,7 @@
 // Wires every part together and runs the scheduler: one timer that sleeps until the next reminder
 // is due (at most an hour), so the idle cost is near zero.
 import { Assistant } from "./assistant.ts";
-import { listBackups, runBackup } from "./backup.ts";
+import { applyPendingRestore, Backups, type ShareFactory } from "./backup.ts";
 import { PROFILE_PATH } from "./config.ts";
 import { ConnectorRegistry } from "./connectors.ts";
 import { Db, nowIso } from "./db.ts";
@@ -48,6 +48,10 @@ export type AppOptions = {
   /** Test seams for Skylight: its sign-in functions and the fetch used for its API. */
   skylightAuth?: SkylightAuth;
   skylightFetch?: Fetch;
+  /** Restarts the service after a restore is staged; returns false if it can't (then you restart it). */
+  restart?: () => boolean;
+  /** Test seam: how network folders are reached (gvfs by default). */
+  shareFactory?: ShareFactory;
 };
 
 export class App {
@@ -68,6 +72,7 @@ export class App {
   readonly connectors: ConnectorRegistry;
   readonly skylight: SkylightSync;
   readonly assistant: Assistant;
+  readonly backups: Backups;
   readonly llmFactory: (key: string) => OpenRouter;
   private timer: NodeJS.Timeout | null = null;
   private stopped = true; // the scheduler runs only after start()
@@ -75,6 +80,8 @@ export class App {
   private notifyDesktop: boolean;
 
   constructor(o: AppOptions) {
+    const profilePath = o.profilePath ?? PROFILE_PATH;
+    const restored = applyPendingRestore(o.dbPath, profilePath); // a restore staged before the last restart
     this.db = new Db(o.dbPath);
     this.secrets = o.secrets;
     this.llmFactory = o.llmFactory ?? ((k) => new OpenRouter(k));
@@ -99,8 +106,17 @@ export class App {
       { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight });
     this.assistant = new Assistant(this);
     this.mealPlanner = new MealPlanner(this);
+    this.backups = new Backups({
+      db: this.db, dbPath: o.dbPath, settings: this.settings, secrets: this.secrets, profilePath, shareFactory: o.shareFactory,
+      hooks: {
+        alert: (a) => { if (this.reminders.alert({ ...a, kind: "backup" })) this.wakeScheduler(); },
+        restart: o.restart ?? (() => false),
+      },
+    });
+    if (this.db.isNew) this.backups.markFreshInstall();
+    if (restored) this.db.setKv("backups:restoredAt", nowIso());
 
-    if (this.occasions.importProfile(o.profilePath ?? PROFILE_PATH)) this.events.emit("profile", {});
+    if (this.occasions.importProfile(profilePath)) this.events.emit("profile", {});
 
     this.memory.onChange((e) => this.events.emit("memory", { action: e.action, memory: e.memory }));
     this.lists.onChange((list) => {
@@ -160,7 +176,11 @@ export class App {
 
   async runDaily(): Promise<Record<string, unknown>> {
     const report: Record<string, unknown> = {};
-    try { report.backup = runBackup(this.db, this.settings); } catch (e) { report.backupError = (e as Error).message; }
+    const b = await this.backups.run();
+    if (b.local) report.backup = b.local;
+    if (b.network) report.networkBackup = b.network;
+    if (b.localError || b.networkError) report.backupError = [b.localError, b.networkError].filter(Boolean).join(" ");
+    this.backups.checkStale();
     try { report.summarized = await this.assistant.summarizeClosed(); } catch (e) { report.summaryError = (e as Error).message; }
     report.archived = this.memory.decay();
     report.spacesArchived = this.spaces.autoArchive(ymdStr(localDate(new Date(), this.settings.get().general.timezone)));
@@ -357,10 +377,6 @@ export class App {
       () => void this.spending.check(), // throws once the monthly cap is reached
     );
     return { write };
-  }
-
-  backups() {
-    return listBackups(this.settings);
   }
 
   stop(): void {

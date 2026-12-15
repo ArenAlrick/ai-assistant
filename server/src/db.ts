@@ -206,6 +206,8 @@ export type Row = Record<string, any>;
 
 export class Db {
   readonly raw: DatabaseSync;
+  /** True when this start created the database (a fresh install). */
+  isNew = false;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -218,6 +220,7 @@ export class Db {
 
   private migrate(): void {
     const version = (this.raw.prepare("PRAGMA user_version").get() as Row).user_version as number;
+    this.isNew = version === 0;
     MIGRATIONS.slice(version).forEach((sql, i) => {
       this.raw.exec("BEGIN");
       try {

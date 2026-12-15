@@ -7,6 +7,7 @@
 	let occasions = $state<any[]>([]);
 	let meals = $state<any[]>([]);
 	let upcoming = $state<any[]>([]);
+	let fresh = $state(false);
 
 	async function load() {
 		[occasions, meals, upcoming] = await Promise.all([
@@ -16,6 +17,11 @@
 		]);
 	}
 	onMount(load);
+	onMount(async () => (fresh = (await api.get('/api/backups')).freshInstall));
+	async function dismissFresh() {
+		fresh = false;
+		await api.post('/api/backups/fresh/dismiss');
+	}
 	$effect(() => {
 		app.plansVersion;
 		app.mealsVersion;
@@ -30,6 +36,17 @@
 
 <div class="page stack">
 	<h1>Today</h1>
+
+	{#if fresh}
+		<section class="card fresh">
+			<h2>Moving from another computer?</h2>
+			<p>If you have a backup of the assistant, on a NAS, another computer or a drive, restore it to bring back memories, lists, plans and settings.</p>
+			<div class="row">
+				<a class="btn primary" href="/settings?section=backups">Restore from a backup</a>
+				<button class="ghost" onclick={dismissFresh}>No, start fresh</button>
+			</div>
+		</section>
+	{/if}
 
 	<section class="stack">
 		<h2>Waiting for you</h2>
@@ -79,6 +96,8 @@
 </div>
 
 <style>
+	.fresh { border-left: 4px solid var(--accent); }
+	.fresh h2 { margin-top: 0; }
 	.head { justify-content: space-between; }
 	.head h2 { margin: 0; }
 	.occ { padding: 0.4rem 0; border-bottom: 1px solid var(--border); flex-wrap: nowrap; }

@@ -32,6 +32,7 @@ Your personal details (family, dates, email) never go in this repo. They live in
 - At login, the service starts on its own and the window opens (you can turn that off in Settings).
 - The button at the right of the top nav bar opens the UI as its own desktop app window.
 - While idle it sleeps until the next reminder is due and uses about 65 MB of memory.
+- Backs up every night to `~/AssistantBackups`, and to a NAS or another computer (SMB, NFS or SFTP) if you set one up in **Settings > Backups**. Restore from there too.
 - Remove it with `./scripts/uninstall.sh` (your data is kept unless you add `--delete-data`).
 
 ## Stack
