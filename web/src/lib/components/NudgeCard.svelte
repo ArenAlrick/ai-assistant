@@ -5,7 +5,7 @@
 	let { nudge, onanswer }: { nudge: Nudge; onanswer?: (n: Nudge) => void } = $props();
 	let busy = $state(false);
 
-	const icon: Record<string, string> = { grocery: '🛒', grocery_list: '🛒', shopping_check: '🛒', meal_plan: '🍽️', occasion: '🎉' };
+	const icon: Record<string, string> = { grocery: '🛒', grocery_list: '🛒', shopping_check: '🛒', meal_plan: '🍽️', occasion: '🎉', backup: '💾' };
 
 	async function act(action: 'done' | 'dismiss' | 'snooze') {
 		busy = true;
@@ -31,6 +31,7 @@
 			<p class="small muted">{app.grocery.length} items: {app.grocery.slice(0, 8).map((g) => g.text).join(', ')}{app.grocery.length > 8 ? '…' : ''}</p>
 		{/if}
 		<div class="row">
+			{#if nudge.kind === 'backup'}<a class="btn primary" href="/settings?section=backups">Open Backups</a>{/if}
 			{#if onanswer}<button class="primary" disabled={busy} onclick={() => onanswer!(nudge)}>Answer</button>{/if}
 			<button disabled={busy} onclick={() => act('snooze')}>Snooze</button>
 			<button disabled={busy} onclick={() => act('done')}>Done</button>
