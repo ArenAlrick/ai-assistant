@@ -235,3 +235,33 @@ test("launching again with the desktop window open doesn't open a second one", a
   for (let i = 0; i < 20 && (await health()) > 0; i++) await new Promise((r) => setTimeout(r, 25));
   assert.equal(await health(), 0);
 });
+
+test("calendar events merge Google and Skylight, and one failing still shows the other", async () => {
+  const g = app.google as any, s = app.skylight as any;
+  const saved = { gc: g.config, ge: g.events, sc: s.config, se: s.events };
+  try {
+    let r = await api("/api/calendar/events?from=2027-01-04&to=2027-01-18");
+    assert.deepEqual(r.body, { sources: { google: { connected: false }, skylight: { connected: false } }, events: [] });
+
+    g.config = () => ({ account: "pat@example.com" });
+    g.events = async () => [{ id: "g1", title: "Swim", start: "2027-01-05T17:00:00Z", end: null, allDay: false, location: null, who: [], source: "google", color: "#039be5" }];
+    s.config = () => ({ frameId: "f" });
+    s.events = async () => [
+      { id: "s1", title: "Swim", start: "2027-01-05T17:00:00Z", end: null, allDay: false, location: "Pool", who: ["Sam"], source: "skylight" },
+      { id: "s2", title: "Library", start: "2027-01-06T15:00:00Z", end: null, allDay: false, location: null, who: [], source: "skylight" },
+    ];
+    r = await api("/api/calendar/events?from=2027-01-04&to=2027-01-18");
+    assert.deepEqual(r.body.events.map((e: any) => [e.title, e.sources.join("+")]), [["Swim", "google+skylight"], ["Library", "skylight"]]);
+
+    g.events = async () => { throw new Error("boom"); };
+    r = await api("/api/calendar/events?from=2027-01-04&to=2027-01-18");
+    assert.equal(r.body.sources.google.connected, true);
+    assert.ok(r.body.sources.google.error);
+    assert.equal(r.body.events.length, 2);
+
+    assert.equal((await api("/api/calendar/events?from=jan&to=feb")).status, 400);
+  } finally {
+    Object.assign(g, { config: saved.gc, events: saved.ge });
+    Object.assign(s, { config: saved.sc, events: saved.se });
+  }
+});
