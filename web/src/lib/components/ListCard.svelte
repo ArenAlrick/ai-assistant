@@ -1,10 +1,12 @@
 <script lang="ts">
 	// One list as a card: open items with checkboxes, an "Add item" line, checked-off items folded
 	// away, and a small menu (Skylight switch, rename, move, delete). Used on Lists and space pages.
+	// `wide` is the Lists tab's open list: bigger title, the add box always showing, items in two
+	// columns when there's room.
 	import { api } from '#lib/api.ts';
 	import { app, toast, type Item, type ListInfo } from '#lib/state.svelte.ts';
 
-	let { list, onchange }: { list: ListInfo; onchange?: () => void } = $props();
+	let { list, onchange, wide = false }: { list: ListInfo; onchange?: () => void; wide?: boolean } = $props();
 
 	let items = $state<Item[]>([]);
 	let adding = $state(false);
@@ -80,7 +82,7 @@
 	}
 </script>
 
-<article class="card list">
+<article class="card list" class:wide>
 	<header class="row">
 		<h3>{list.title}</h3>
 		<span class="spacer"></span>
@@ -107,7 +109,13 @@
 			</div>
 		{/if}
 	</header>
-	<ul class="items">
+	{#if wide}
+		<form class="row add wide-add" onsubmit={(e) => { e.preventDefault(); add(); }}>
+			<input placeholder="Add items…" title="Separate items with commas" bind:value={text} aria-label="Add to {list.title} (separate items with commas)" />
+			<button class="primary small" type="submit" disabled={!text.trim()}>Add</button>
+		</form>
+	{/if}
+	<ul class="items open-items">
 		{#each open as i (i.id)}
 			<li>
 				<label><input type="checkbox" onchange={() => toggle(i)} /> {i.text}</label>
@@ -115,7 +123,9 @@
 			</li>
 		{/each}
 	</ul>
-	{#if adding}
+	{#if wide}
+		{#if !open.length}<p class="small muted empty">Nothing on this list yet.</p>{/if}
+	{:else if adding}
 		<form class="row add" onsubmit={(e) => { e.preventDefault(); add(); }}>
 			<!-- svelte-ignore a11y_autofocus -->
 			<input autofocus placeholder="Add items, separated by commas" bind:value={text} aria-label="Add to {list.title}" onkeydown={(e) => e.key === 'Escape' && (adding = false)} />
@@ -162,4 +172,12 @@
 	.switch-row { display: flex; gap: 0.5rem; align-items: center; font-weight: 500; padding: 0.3rem 0.5rem; margin: 0; }
 	.switch-row input { width: auto; }
 	.danger { color: var(--danger); }
+	.wide { padding: 1.1rem 1.4rem; gap: 0.5rem; }
+	.wide h3 { font-size: 1.4rem; }
+	.wide-add { margin: 0.3rem 0 0.2rem; }
+	.empty { margin: 0.5rem 0; }
+	@container lists-open (min-width: 620px) {
+		.wide .open-items { columns: 2; column-gap: 2.2rem; }
+		.wide .open-items li { break-inside: avoid; }
+	}
 </style>
