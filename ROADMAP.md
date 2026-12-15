@@ -16,7 +16,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 | 5 | iPhone access | ⏭️ | Reach the app from your iPhone through Tailscale, with a PIN sign-in. Add to Home Screen. Push notifications for reminders. |
 | 6 | Meal planning, end to end | ⏭️ | Weekly planning flow on the Meals tab: adult and kids' plans, the preferences interview, swaps, and a merged grocery list sent to Skylight. |
 | 7 | Coding agents | ⏭️ | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
-| 8 | Backups to a network location | 🔨 | Backups stay in a folder on this computer by default. A setup wizard in Settings > Backups adds a network folder (SMB, NFS or SFTP) that gets a copy every night, keeping 14 nightly, 8 weekly and 12 monthly copies. Test button, restore from any backup (a copy of the current state is saved first), a "restore from a backup?" card on a fresh install, and an alert if a backup fails or the network folder hasn't had one in 3 days. |
+| 8 | Backups to a network location ([#10](https://github.com/ArenAlrick/ai-assistant/pull/10)) | 🔨 | Backups stay in a folder on this computer by default. A setup wizard in Settings > Backups adds a network folder (SMB, NFS or SFTP) that gets a copy every night, keeping 14 nightly, 8 weekly and 12 monthly copies. Test button, restore from any backup (a copy of the current state is saved first), a "restore from a backup?" card on a fresh install, and an alert if a backup fails or the network folder hasn't had one in 3 days. |
 
 ## Later
 
