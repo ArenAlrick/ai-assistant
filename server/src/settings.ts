@@ -31,7 +31,7 @@ export function defaultSettings() {
     meals: {
       groceryCheckTime: "17:30",
       groceryListDay: "sunday",
-      groceryListTime: "09:00",
+      groceryListTime: "11:00",
       shoppingCheckDay: "monday",
       planDay: "sunday",
       planTime: "10:00",

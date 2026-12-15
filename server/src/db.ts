@@ -199,6 +199,8 @@ export const MIGRATIONS: string[] = [
   INSERT INTO meal_weeks(week_start, status, updated_at)
     SELECT week_start, CASE WHEN MIN(status) IN ('approved', 'sent') THEN 'approved' ELSE 'draft' END, MAX(updated_at) FROM meal_plans GROUP BY week_start;
   UPDATE kv SET value = json_set(value, '$.meals.planDay', 'sunday') WHERE key = 'settings' AND json_extract(value, '$.meals.planDay') = 'saturday';
+  -- The grocery-list reminder comes after the 10 AM planning reminder, so the list includes the week's dinners.
+  UPDATE kv SET value = json_set(value, '$.meals.groceryListTime', '11:00') WHERE key = 'settings' AND json_extract(value, '$.meals.groceryListTime') = '09:00';
   `,
 ];
 

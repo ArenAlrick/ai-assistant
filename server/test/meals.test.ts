@@ -180,4 +180,5 @@ test("the Meals tab plans from Sunday: on a Sunday that's today, otherwise the n
   assert.equal(app.mealTargetWeek(new Date("2027-01-05T15:00:00Z")), "2027-01-10");
   assert.equal(app.mealCurrentWeek(new Date("2027-01-05T15:00:00Z")), "2027-01-03");
   assert.equal(app.settings.get().meals.planDay, "sunday");
+  assert.equal(app.settings.get().meals.groceryListTime, "11:00", "the grocery list comes after the 10 AM planning reminder");
 });
