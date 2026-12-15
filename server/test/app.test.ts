@@ -214,3 +214,23 @@ test("skills are listed", async () => {
   const skills = (await api("/api/skills")).body;
   assert.ok(skills.length >= 6, `found ${skills.map((s: any) => s.name)}`);
 });
+
+test("launching again with the desktop window open doesn't open a second one", async () => {
+  const health = async () => (await api("/api/health")).body.appWindows;
+  const tab = new AbortController();
+  const win = new AbortController();
+  await fetch(base + "/api/events", { signal: tab.signal }); // a browser tab doesn't count
+  assert.equal(await health(), 0);
+  const stream = await fetch(base + "/api/events?app=1", { signal: win.signal });
+  assert.equal(await health(), 1);
+  const reader = stream.body!.getReader();
+  // No display in tests, so the window can't be raised: it's asked to flash instead.
+  const open = await api("/api/desktop/open", { method: "POST", body: "{}" });
+  assert.equal(open.body.method, "already-open");
+  let text = "";
+  while (!text.includes("event: attention")) text += new TextDecoder().decode((await reader.read()).value);
+  win.abort();
+  tab.abort();
+  for (let i = 0; i < 20 && (await health()) > 0; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(await health(), 0);
+});

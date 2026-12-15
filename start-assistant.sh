@@ -71,7 +71,23 @@ find_app_browser() {
   for c in chromium chromium-browser google-chrome google-chrome-stable microsoft-edge; do command -v "$c" >/dev/null && { echo "$c"; return; }; done
 }
 
+# Only one desktop window: if it's already open, bring it to the front instead of opening another.
+# Returns 0 when an open window was found (raised, or flashed when it can't be raised).
+focus_existing_window() {
+  local rc=0
+  "$REPO/scripts/focus-window.sh" || rc=$?
+  [[ $rc -eq 0 ]] && return 0
+  # Can't see it (or can't raise windows here). Ask the service whether a window is connected.
+  if fetch /api/health | grep -q '"appWindows":[1-9]'; then
+    curl -fsS --max-time 2 -X POST -H 'X-Assistant: 1' -H 'Content-Type: application/json' -d '{}' "$URL/api/desktop/attention" >/dev/null 2>&1 || true
+    note "AI Assistant is already open. Look for its flashing title in your taskbar."
+    return 0
+  fi
+  return 1
+}
+
 open_window() {
+  focus_existing_window && return 0
   local browser
   browser="$(find_app_browser || true)"
   if [[ -n "$browser" ]]; then

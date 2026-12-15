@@ -37,7 +37,15 @@
 	async function openDesktop() {
 		try {
 			const r = await api.post('/api/desktop/open');
-			toast(r.method === 'xdg-open' ? 'No app-mode browser found, so it opened in your browser.' : 'Opening the desktop app…');
+			toast(
+				r.method === 'xdg-open'
+					? 'No app-mode browser found, so it opened in your browser.'
+					: r.method === 'focused'
+						? 'The desktop app was already open, so it was brought to the front.'
+						: r.method === 'already-open'
+							? 'The desktop app is already open. Look for its flashing title in your taskbar.'
+							: 'Opening the desktop app…'
+			);
 		} catch (e) {
 			toast((e as Error).message);
 		}

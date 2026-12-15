@@ -6,7 +6,7 @@
 #   ./setup.sh --no-start               install but don't start or open the window
 #
 # What it does:
-#   1. Installs system tools (pop-up notifications, keyring access, curl) with apt.
+#   1. Installs system tools (pop-up notifications, keyring access, curl, window raising) with apt.
 #   2. Installs Node.js 24 with nvm if it isn't there yet.
 #   3. Installs packages and builds the web app and the service.
 #   4. Copies your profile (if given) to ~/.config/ai-assistant/profile.json. It never goes in the repo.
@@ -48,6 +48,7 @@ command -v notify-send >/dev/null || need+=(libnotify-bin)
 command -v secret-tool >/dev/null || need+=(libsecret-tools)
 command -v curl >/dev/null || need+=(curl)
 command -v git >/dev/null || need+=(git)
+command -v wmctrl >/dev/null || need+=(wmctrl)   # brings the open window to the front
 if ((${#need[@]})); then
   if command -v apt-get >/dev/null; then
     echo "    Installing: ${need[*]} (your password may be asked)"

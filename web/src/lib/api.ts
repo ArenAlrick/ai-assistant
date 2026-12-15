@@ -25,9 +25,10 @@ export const api = {
 	del: <T = any>(p: string) => request<T>('DELETE', p)
 };
 
-/** Subscribe to server events. Reconnects automatically. */
-export function subscribe(handlers: Record<string, (data: any) => void>): () => void {
-	const es = new EventSource('/api/events');
+/** Subscribe to server events. Reconnects automatically. The desktop app window says so (`app`),
+ *  which lets the launcher know a window is already open. */
+export function subscribe(handlers: Record<string, (data: any) => void>, opts: { app?: boolean } = {}): () => void {
+	const es = new EventSource(opts.app ? '/api/events?app=1' : '/api/events');
 	for (const [type, fn] of Object.entries(handlers)) {
 		es.addEventListener(type, (e) => fn(JSON.parse((e as MessageEvent).data)));
 	}

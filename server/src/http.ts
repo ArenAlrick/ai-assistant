@@ -8,7 +8,7 @@ import { extname, join, normalize } from "node:path";
 import type { App } from "./app.ts";
 import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
-import { openDesktopWindow } from "./system.ts";
+import { focusDesktopWindow, openDesktopWindow } from "./system.ts";
 import { localDate } from "./time.ts";
 
 type Params = Record<string, string>;
@@ -53,10 +53,11 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   // --- status ---
   route("GET", "/api/health", () => ({
     ok: true, version: opts.version, uptimeSec: Math.round((Date.now() - started) / 1000),
-    memoryMb: Math.round(process.memoryUsage().rss / 1048576), clients: app.events.count,
+    memoryMb: Math.round(process.memoryUsage().rss / 1048576), clients: app.events.count, appWindows: app.events.appWindowCount,
     scheduler: app.db.getKv("scheduler", null), lastDaily: app.db.getKv("lastDailyReport", null),
   }));
-  route("GET", "/api/events", ({ res }) => (app.events.attach(res), undefined));
+  // ?app=1 marks the desktop app window, which only counts when it's on this computer.
+  route("GET", "/api/events", ({ req, res, query }) => (app.events.attach(res, { appWindow: query.get("app") === "1" && !isRemote(req) }), undefined));
   route("GET", "/api/bootstrap", async () => ({
     settings: app.settings.get(), schema: SCHEMA,
     connectors: (await app.connectors.describe()).map((c) => ({ id: c.id, name: c.name, connected: c.status.connected })),
@@ -227,7 +228,15 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("GET", "/api/skills/:name", ({ params, query }) => ({ text: app.skills.read(params.name, query.get("file") ?? "SKILL.md") }));
   route("GET", "/api/backups", () => app.backups());
   route("POST", "/api/backups/run", async () => app.runDaily());
-  route("POST", "/api/desktop/open", () => openDesktopWindow(`http://127.0.0.1:${opts.port}`));
+  // One desktop window at a time: bring an open one forward instead of opening another.
+  route("POST", "/api/desktop/open", () => {
+    const focus = focusDesktopWindow();
+    if (focus === "focused") return { method: "focused" };
+    if (app.events.appWindowCount > 0) return (app.events.emit("attention", {}), { method: "already-open" });
+    return openDesktopWindow(`http://127.0.0.1:${opts.port}`);
+  });
+  // Used by start-assistant.sh when the window is open but can't be raised: the window flashes its title.
+  route("POST", "/api/desktop/attention", () => (app.events.emit("attention", {}), { ok: true, appWindows: app.events.appWindowCount }));
 
   const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`]);
 
