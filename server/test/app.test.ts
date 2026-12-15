@@ -149,6 +149,9 @@ test("spaces API: create a space, its list and its own chat", async () => {
 
   const grouped = (await api("/api/lists")).body;
   assert.deepEqual(grouped.map((g: any) => g.space.slug), ["home", "lake-trip"]);
+  assert.equal(grouped[1].lists[0].items, undefined, "item text only when asked for");
+  const withItems = (await api("/api/lists?items=1")).body;
+  assert.deepEqual(withItems[1].lists.find((l: any) => l.key === list.key).items, ["Life jackets", "Bug spray"], "open items, for searching on the Lists tab");
   assert.equal((await api("/api/spaces/lake-trip/archive", { method: "POST", body: JSON.stringify({ archived: true }) })).body.archived, true);
   assert.ok(!(await api("/api/spaces")).body.some((s: any) => s.slug === "lake-trip"));
   assert.ok((await api("/api/spaces?all=1")).body.some((s: any) => s.slug === "lake-trip"));

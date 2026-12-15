@@ -174,8 +174,9 @@ export class App {
   }
 
   /** Lists grouped with their spaces, for the Lists tab and the assistant. */
-  listsBySpace(opts: { archived?: boolean } = {}) {
-    const all = this.lists.all();
+  /** Lists grouped by space. With `items`, each list also carries its open items' text (for search on the Lists tab). */
+  listsBySpace(opts: { archived?: boolean; items?: boolean } = {}) {
+    const all = this.lists.all().map((l) => (opts.items ? { ...l, items: this.lists.items(l.key).map((i) => String(i.text)) } : l));
     return this.spaces.list(opts).map((sp) => ({ space: sp, lists: all.filter((l) => l.spaceId === sp.id) }));
   }
 

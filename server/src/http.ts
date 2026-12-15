@@ -110,7 +110,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/spaces/:slug/archive", ({ body, params }) => app.spaces.setArchived(spaceOf(params.slug).id, body?.archived !== false));
 
   // --- lists (keys are "grocery" or "<space>:<list>") ---
-  route("GET", "/api/lists", ({ query }) => app.listsBySpace({ archived: query.get("all") === "1" }));
+  route("GET", "/api/lists", ({ query }) => app.listsBySpace({ archived: query.get("all") === "1", items: query.get("items") === "1" }));
   route("POST", "/api/lists", async ({ body }) => {
     const sp = spaceOf(body?.space);
     const list = app.lists.create(sp.id, sp.slug, String(body?.title ?? ""));
