@@ -10,13 +10,14 @@ import { Lists } from "./lists.ts";
 import { OpenRouter } from "./llm/openrouter.ts";
 import { Meals } from "./meals.ts";
 import { MemoryStore } from "./memory.ts";
+import { modelRecipeWriter } from "./recipes.ts";
 import { Occasions } from "./occasions.ts";
 import { Reminders } from "./reminders.ts";
 import type { SecretStore } from "./secrets.ts";
 import { SettingsStore } from "./settings.ts";
 import { Skills } from "./skills.ts";
 import { HOME_ID, Spaces, type Space } from "./spaces.ts";
-import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type SkylightAuth } from "./skylight.ts";
+import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
 import { localDate, localParts, hhmmToMinutes, ymdStr } from "./time.ts";
@@ -182,17 +183,34 @@ export class App {
     return this.spaces.get(HOME_ID)!;
   }
 
-  /** Sends a week's approved dinners to Skylight's Meals, when that's turned on in Settings. */
-  async sendMealsToSkylight(weekStart: string): Promise<{ sent: number } | { skipped: string }> {
+  /**
+   * Sends a week's approved dinners to Skylight's Meals, when that's turned on in Settings. With
+   * "Add missing recipes to Skylight" on, any dinner Skylight has no recipe for gets one first.
+   */
+  async sendMealsToSkylight(weekStart: string): Promise<MealsSent | { skipped: string }> {
     if (!this.skylight.config()) return { skipped: "Skylight isn't connected." };
-    if (!this.settings.get().meals.calendarPlan) return { skipped: "Adding meals to Skylight is turned off in Settings." };
+    const s = this.settings.get().meals;
+    if (!s.calendarPlan) return { skipped: "Adding meals to Skylight is turned off in Settings." };
     const adults = this.meals.get(weekStart, "adults");
     const kids = this.meals.get(weekStart, "kids");
     if (!adults && !kids) return { skipped: "There's no meal plan for that week." };
-    const r = await this.skylight.sendMeals(adults, kids);
+    const r = await this.skylight.sendMeals(adults, kids, s.addRecipes ? await this.recipeOptions() : undefined);
     for (const a of ["adults", "kids"]) if (this.meals.get(weekStart, a)) this.meals.setStatus(weekStart, a, "sent");
     this.events.emit("meals", { weekStart });
     return r;
+  }
+
+  /** How recipes get written: by the planning model, when OpenRouter is connected. */
+  private async recipeOptions(): Promise<RecipeOptions> {
+    const key = await this.secrets.get("openrouter_api_key");
+    if (!key) return { write: null, whyNot: "connect OpenRouter in Settings > Connectors so the assistant can write them." };
+    const write = modelRecipeWriter(
+      this.llmFactory(key),
+      this.settings.get().models.planning,
+      (model, usage) => this.spending.record(model, "recipes", usage),
+      () => void this.spending.check(), // throws once the monthly cap is reached
+    );
+    return { write };
   }
 
   backups() {

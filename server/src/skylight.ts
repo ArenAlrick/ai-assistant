@@ -13,7 +13,8 @@ import * as skylightAuth from "skylight-mcp/auth";
 import type { Db } from "./db.ts";
 import { nowIso } from "./db.ts";
 import type { Lists } from "./lists.ts";
-import type { MealPlan } from "./meals.ts";
+import type { MealDay, MealPlan } from "./meals.ts";
+import { recipeKey, type RecipeWriter } from "./recipes.ts";
 import type { SecretStore } from "./secrets.ts";
 
 export const SKYLIGHT_BASE = "https://app.ourskylight.com";
@@ -175,8 +176,28 @@ export class SkylightApi {
     const doc = await this.request("GET", `/frames/${enc(frameId)}/meals/categories`);
     return (doc?.data ?? []).map((c: any) => ({ id: String(c.id), label: String(c.attributes?.label ?? c.attributes?.name ?? "") }));
   }
-  async addMeal(frameId: string, m: { categoryId: string; date: string; summary: string; note?: string }): Promise<string> {
-    const body: Record<string, unknown> = { meal_category_id: m.categoryId, date: m.date, summary: m.summary, add_to_grocery_list: false };
+  /** The family's saved recipes (Skylight's recipe box). */
+  async recipes(frameId: string): Promise<{ id: string; summary: string; categoryId: string | null }[]> {
+    const doc = await this.request("GET", `/frames/${enc(frameId)}/meals/recipes`);
+    const rows: any[] = Array.isArray(doc?.data) ? doc!.data : doc?.data ? [doc.data] : [];
+    return rows.map((r) => {
+      const cat = r.relationships?.meal_category?.data?.id ?? r.attributes?.meal_category_id ?? null;
+      return { id: String(r.id), summary: String(r.attributes?.summary ?? ""), categoryId: cat === null ? null : String(cat) };
+    });
+  }
+  async addRecipe(frameId: string, r: { categoryId: string; summary: string; description: string }): Promise<string> {
+    const doc = await this.request("POST", `/frames/${enc(frameId)}/meals/recipes`, {
+      body: { meal_category_id: r.categoryId, summary: r.summary, description: r.description },
+    });
+    const data = Array.isArray(doc?.data) ? doc!.data[0] : doc?.data;
+    if (data?.id === undefined || data?.id === null) throw new SkylightError("Skylight didn't return an id for the new recipe.");
+    return String(data.id);
+  }
+  async addMeal(frameId: string, m: { categoryId: string; date: string; summary: string; note?: string; recipeId?: string }): Promise<string> {
+    // A meal linked to a recipe takes its name from the recipe: Skylight rejects a summary alongside a recipe id.
+    const body: Record<string, unknown> = m.recipeId
+      ? { meal_category_id: m.categoryId, date: m.date, summary: "", meal_recipe_id: m.recipeId, add_to_grocery_list: false }
+      : { meal_category_id: m.categoryId, date: m.date, summary: m.summary, add_to_grocery_list: false };
     if (m.note) body.note = m.note;
     const doc = await this.request("POST", `/frames/${enc(frameId)}/meals/sittings`, { body });
     const data = Array.isArray(doc?.data) ? doc!.data[0] : doc?.data;
@@ -185,11 +206,16 @@ export class SkylightApi {
   }
   /** The meals planned between two dates (inclusive), one row per day a meal falls on. */
   async meals(frameId: string, from: string, to: string): Promise<{ id: string; date: string; summary: string; categoryId: string | null }[]> {
-    const doc = await this.request("GET", `/frames/${enc(frameId)}/meals/sittings`, { query: { date_min: from, date_max: to, include: "meal_category" } });
+    const doc = await this.request("GET", `/frames/${enc(frameId)}/meals/sittings`, { query: { date_min: from, date_max: to, include: "meal_category,meal_recipe" } });
     const rows: any[] = Array.isArray(doc?.data) ? doc!.data : doc?.data ? [doc.data] : [];
+    const recipeNames = new Map<string, string>();
+    for (const r of doc?.included ?? []) if (r.type === "meal_recipe") recipeNames.set(String(r.id), String(r.attributes?.summary ?? ""));
     const out: { id: string; date: string; summary: string; categoryId: string | null }[] = [];
     for (const r of rows) {
-      const a = r.attributes ?? {};
+      const a = { ...(r.attributes ?? {}) };
+      // A meal linked to a recipe may carry its name only on the recipe.
+      const recipeId = r.relationships?.meal_recipe?.data?.id;
+      if (!a.summary && recipeId !== undefined && recipeId !== null) a.summary = recipeNames.get(String(recipeId)) ?? "";
       const cat = r.relationships?.meal_category?.data?.id ?? a.meal_category_id ?? null;
       const inst: any[] = Array.isArray(a.instances) && a.instances.length ? a.instances : [a.date];
       for (const i of inst) {
@@ -222,6 +248,10 @@ export class SkylightApi {
     });
   }
 }
+
+/** How to handle recipes when sending meals: `write` makes a missing recipe; `whyNot` says why there's none. */
+export type RecipeOptions = { write: RecipeWriter | null; whyNot?: string };
+export type MealsSent = { sent: number; recipesAdded?: string[]; recipeProblem?: string };
 
 export type CalendarEvent = { id: string; title: string; start: string; end: string | null; allDay: boolean; location: string | null; who: string[]; source: string };
 
@@ -376,15 +406,54 @@ export class SkylightSync {
    * Sending the same week again replaces what was sent before. Approving the adults' plan and then the
    * kids' plan sends the week twice, so this must never leave the first copy behind.
    */
-  sendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined): Promise<{ sent: number }> {
-    // One send at a time, so two quick approvals can't both add the week.
-    const next = this.mealsChain.then(() => this.doSendMeals(adults, kids));
+  sendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined, recipes?: RecipeOptions): Promise<MealsSent> {
+    // One send at a time, so two quick approvals can't both add the week (or the same recipe twice).
+    const next = this.mealsChain.then(() => this.doSendMeals(adults, kids, recipes));
     this.mealsChain = next.catch(() => {});
     return next;
   }
   private mealsChain: Promise<unknown> = Promise.resolve();
 
-  private async doSendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined): Promise<{ sent: number }> {
+  /**
+   * Makes sure every dinner in the plan has a recipe in Skylight's recipe box: existing recipes are
+   * matched by name (see recipeKey), and missing ones are written and added. Returns the recipe id for
+   * each dish, by recipeKey. Problems are reported, never thrown, so the dinners still go out.
+   */
+  private async ensureRecipes(api: SkylightApi, frameId: string, categoryId: string, days: MealDay[], o: RecipeOptions):
+    Promise<{ links: Map<string, { id: string; name: string }>; added: string[]; problem?: string }> {
+    const links = new Map<string, { id: string; name: string }>();
+    const added: string[] = [];
+    try {
+      for (const r of await api.recipes(frameId)) {
+        const k = recipeKey(r.summary);
+        if (k && !links.has(k)) links.set(k, { id: r.id, name: r.summary });
+      }
+    } catch (e) {
+      return { links, added, problem: `Couldn't check Skylight's recipes: ${plainError(e)}` };
+    }
+    const missing = new Map<string, MealDay>();
+    for (const d of days) {
+      const k = recipeKey(d.meal);
+      if (k && !links.has(k) && !missing.has(k)) missing.set(k, d);
+    }
+    if (!missing.size) return { links, added };
+    if (!o.write) return { links, added, problem: `Couldn't write recipes for ${[...missing.values()].map((d) => d.meal).join(", ")}: ${o.whyNot ?? "no model is set up"}` };
+    for (const [k, d] of missing) {
+      try {
+        const description = await o.write(d.meal, d.ingredients ?? []);
+        const id = await api.addRecipe(frameId, { categoryId, summary: d.meal, description });
+        links.set(k, { id, name: d.meal });
+        added.push(d.meal);
+      } catch (e) {
+        // Most failures (no internet, spending cap, Skylight down) would hit every recipe: stop here.
+        // The next approval checks again and adds whatever is still missing.
+        return { links, added, problem: `Couldn't add a recipe for ${d.meal}: ${plainError(e)}` };
+      }
+    }
+    return { links, added };
+  }
+
+  private async doSendMeals(adults: MealPlan | undefined, kids: MealPlan | undefined, recipeOpts?: RecipeOptions): Promise<MealsSent> {
     const cfg = this.config();
     if (!cfg) throw new SkylightError("Skylight isn't connected.");
     const api = this.api();
@@ -393,14 +462,24 @@ export class SkylightSync {
     if (!dinner) throw new SkylightError("Couldn't find a Dinner category in Skylight's Meals.");
     const weekStart = (adults ?? kids)!.weekStart;
     const dates = [...new Set([...(adults?.days ?? []), ...(kids?.days ?? [])].map((d) => d.date))].sort();
-    const planned: { date: string; summary: string; note: string }[] = [];
+    const recipes = recipeOpts
+      ? await this.ensureRecipes(api, cfg.frameId, dinner.id, [...(adults?.days ?? []), ...(kids?.days ?? [])].filter((d) => d.meal?.trim()), recipeOpts)
+      : null;
+    const planned: { date: string; summary: string; note: string; recipeId?: string }[] = [];
     for (const date of dates) {
       const a = adults?.days.find((d) => d.date === date);
       const k = kids?.days.find((d) => d.date === date);
-      const summary = a?.meal ?? (k ? `Kids: ${k.meal}` : "");
+      let summary = a?.meal ?? (k ? `Kids: ${k.meal}` : "");
       if (!summary) continue;
       const kidsLine = a && k && norm(k.meal) !== norm(a.meal) ? `Kids: ${k.meal}` : "";
-      planned.push({ date, summary, note: [kidsLine, a?.notes].filter(Boolean).join("\n") });
+      const notes = [kidsLine, a?.notes];
+      // Each night links to the recipe for that night's main dinner (the adults', or the kids' on a kids-only night).
+      const recipe = recipes?.links.get(recipeKey((a ?? k)!.meal));
+      if (recipe) {
+        summary = recipe.name; // a linked meal shows the recipe's name
+        if (!a) notes.unshift("For the kids");
+      }
+      planned.push({ date, summary, note: notes.filter(Boolean).join("\n"), recipeId: recipe?.id });
     }
     // Remove what was sent for this week before: the entries we saved ids for, plus any dinner on
     // those days with a name we sent (catches copies whose ids were lost, like earlier duplicates).
@@ -424,7 +503,7 @@ export class SkylightSync {
     const sent: { id: string; date: string; summary: string }[] = [];
     try {
       for (const p of planned) {
-        const id = await api.addMeal(cfg.frameId, { categoryId: dinner.id, date: p.date, summary: p.summary, note: p.note || undefined });
+        const id = await api.addMeal(cfg.frameId, { categoryId: dinner.id, date: p.date, summary: p.summary, note: p.note || undefined, recipeId: p.recipeId });
         sent.push({ id, date: p.date, summary: p.summary });
       }
     } finally {
@@ -432,7 +511,8 @@ export class SkylightSync {
       this.db.setKv(key, sent);
       await api.save();
     }
-    return { sent: sent.length };
+    if (!recipes) return { sent: sent.length };
+    return { sent: sent.length, recipesAdded: recipes.added, ...(recipes.problem ? { recipeProblem: recipes.problem } : {}) };
   }
 
   async events(from: string, toExclusive: string, timezone: string): Promise<CalendarEvent[]> {

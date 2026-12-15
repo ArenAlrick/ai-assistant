@@ -234,7 +234,11 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
       if (plan.status === "approved") {
         try {
           const r = await ctx.app.sendMealsToSkylight(plan.weekStart);
-          extra = "sent" in r ? ` Sent ${r.sent} dinners to Skylight's Meals.` : ` Not sent to Skylight: ${r.skipped}`;
+          if ("sent" in r) {
+            extra = ` Sent ${r.sent} dinners to Skylight's Meals.`;
+            if (r.recipesAdded?.length) extra += ` Added ${r.recipesAdded.length} new ${r.recipesAdded.length === 1 ? "recipe" : "recipes"} to Skylight: ${r.recipesAdded.join(", ")}.`;
+            if (r.recipeProblem) extra += ` ${r.recipeProblem}`;
+          } else extra = ` Not sent to Skylight: ${r.skipped}`;
         } catch (e) {
           extra = ` Couldn't send to Skylight: ${(e as Error).message}`;
         }
