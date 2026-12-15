@@ -35,7 +35,7 @@ import type { SecretStore } from "./secrets.ts";
 import { SettingsStore } from "./settings.ts";
 import { Skills } from "./skills.ts";
 import { HOME_ID, Spaces, type Space } from "./spaces.ts";
-import { defaultAuth, plainError, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
+import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
 import { addDays, localDate, localParts, hhmmToMinutes, weekday, ymdStr } from "./time.ts";
