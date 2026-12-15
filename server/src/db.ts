@@ -183,6 +183,23 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE memories ADD COLUMN space_id INTEGER;                -- NULL = about life in general
   CREATE INDEX conversations_space ON conversations(space_id, closed);
   `,
+  // 4: Weekly meal planning on the Meals tab: one row per week (approval, prep list, what went on the
+  // grocery list), and weekly plans now start on Sunday's planning day.
+  `
+  CREATE TABLE meal_weeks (
+    week_start TEXT PRIMARY KEY,              -- YYYY-MM-DD (Sunday)
+    status TEXT NOT NULL DEFAULT 'draft',     -- draft | approved (approved weeks stay editable)
+    prep TEXT NOT NULL DEFAULT '[]',          -- JSON [string]: prep-day steps
+    grocery_added TEXT NOT NULL DEFAULT '[]', -- JSON [string]: items this week put on the grocery list
+    grocery_declined TEXT NOT NULL DEFAULT '[]', -- JSON [string]: items unticked in the preview
+    grocery_reviewed INTEGER NOT NULL DEFAULT 0,
+    approved_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  INSERT INTO meal_weeks(week_start, status, updated_at)
+    SELECT week_start, CASE WHEN MIN(status) IN ('approved', 'sent') THEN 'approved' ELSE 'draft' END, MAX(updated_at) FROM meal_plans GROUP BY week_start;
+  UPDATE kv SET value = json_set(value, '$.meals.planDay', 'sunday') WHERE key = 'settings' AND json_extract(value, '$.meals.planDay') = 'saturday';
+  `,
 ];
 
 export type Row = Record<string, any>;

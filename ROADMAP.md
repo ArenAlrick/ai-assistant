@@ -14,7 +14,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 | 3 | Google connector | ⏭️ | Sign in with Google. Read Google Calendar into the Calendar tab and reminders. Send meal plans and grocery lists to your own Gmail when email is turned on. |
 | 4 | Calendar tab: Google events | ⏭️ | Add Google Calendar events next to the Skylight events already shown. Depends on 3. |
 | 5 | iPhone access | ⏭️ | Reach the app from your iPhone through Tailscale, with a PIN sign-in. Add to Home Screen. Push notifications for reminders. |
-| 6 | Meal planning, end to end | ⏭️ | Weekly planning flow on the Meals tab: adult and kids' plans, the preferences interview, swaps, and a merged grocery list sent to Skylight. |
+| 6 | Meal planning, end to end | 🔨 | Plan on Sundays for 7 nights on the Meals tab: adults' and kids' menus side by side with 2 or 3 shared dinners, regular nights (Sunday pizza), quick dinners on busy evenings, and a Sunday prep list. Swap any night (3 ideas or type your own), "Same as adults" for the kids, and mark nights as eating out or leftovers. Approving sends dinners to Skylight and opens a grocery review (merged amounts, pantry basics left off). Approved weeks stay editable: changes are marked, go to Skylight, can be undone, and offer grocery adds and removals. Food preferences panel with a guided interview, and "How did it go?" for new foods. |
 | 7 | Coding agents | ⏭️ | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
 | 8 | Backups to a network location | ⏭️ | Choose any network folder (SMB, NFS, SFTP) for backups, with a test button and restore from backup. |
 

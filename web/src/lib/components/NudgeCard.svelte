@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.ts';
 	import { app, refreshNudges, toast, type Nudge } from '#lib/state.svelte.ts';
 
@@ -31,7 +32,8 @@
 			<p class="small muted">{app.grocery.length} items: {app.grocery.slice(0, 8).map((g) => g.text).join(', ')}{app.grocery.length > 8 ? '…' : ''}</p>
 		{/if}
 		<div class="row">
-			{#if onanswer}<button class="primary" disabled={busy} onclick={() => onanswer!(nudge)}>Answer</button>{/if}
+			{#if nudge.kind === 'meal_plan'}<button class="primary" disabled={busy} onclick={() => goto('/meals')}>Open Meals</button>
+			{:else if onanswer}<button class="primary" disabled={busy} onclick={() => onanswer!(nudge)}>Answer</button>{/if}
 			<button disabled={busy} onclick={() => act('snooze')}>Snooze</button>
 			<button disabled={busy} onclick={() => act('done')}>Done</button>
 			<button class="ghost" disabled={busy} onclick={() => act('dismiss')}>Dismiss</button>

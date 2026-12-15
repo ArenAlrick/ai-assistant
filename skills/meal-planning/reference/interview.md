@@ -1,6 +1,8 @@
 # Food interview (one-time, then refreshed every few months)
 
-Ask conversationally, one or two at a time. Save each answer as a memory.
+Ask conversationally, one or two at a time. Save each answer as a memory. The Meals tab has the
+same questions as a guided interview (server/src/meal-prefs.ts); keep the two in step.
+Also ask about regular nights ("pizza every Sunday") and set them in Food preferences on the Meals tab.
 
 ## Household
 1. Who eats dinner at home on weeknights? Any nights out regularly?
@@ -24,4 +26,4 @@ Ask conversationally, one or two at a time. Save each answer as a memory.
 
 ## Logistics
 15. Which day do they shop? Do they batch-cook or cook fresh nightly?
-16. Should the plan include lunches or just dinners?
+16. Plans are dinners only for now.
