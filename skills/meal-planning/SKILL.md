@@ -43,6 +43,12 @@ to Skylight's Meals" is on (one entry per night, with a "Kids:" note when the ki
 different; skipped nights are left off). With "Add missing recipes to Skylight" on, dinners missing
 from Skylight's recipe box get a recipe written and linked; tell the user which were added.
 The grocery list follows the grocery-list skill (its from-meal-plan reference file).
+When Google is connected and "Email the plan and grocery list" is on, the week's dinners and the
+grocery list are emailed: from the Meals tab once the grocery review is closed (so the list is
+complete), from chat right when the week is approved. A changed approved week is emailed again,
+marked "updated". The tool's reply says whether it was emailed; tell the user. When planning in
+chat, add the week's ingredients to the grocery list before approving so the email includes them.
+Busy evenings come from `view_calendar`, which reads Skylight and the chosen Google calendars.
 
 ## After the week
 The Meals tab asks "How did it go?" for each new food and saves the answer to memory. If the user

@@ -42,6 +42,15 @@ export function defaultSettings() {
       addRecipes: true,
       emailTo: "",
     },
+    calendarReminders: {
+      tomorrow: true,
+      tomorrowTime: "19:00",
+      beforeEach: false,
+      beforeMinutes: 60,
+      prep: true,
+      prepDays: [14, 3],
+      prepWords: ["party", "trip", "vacation", "recital", "wedding", "graduation", "shower", "concert", "tournament", "play"] as string[],
+    },
     models: {
       chat: DEFAULT_MODEL,
       planning: DEFAULT_MODEL,
@@ -100,6 +109,15 @@ export const SCHEMA: Section[] = [
     { path: "meals.calendarPlan", label: "Add dinners to Skylight's Meals", type: "toggle", help: "Sent when you approve the week's plan." },
     { path: "meals.addRecipes", label: "Add missing recipes to Skylight", type: "toggle", help: "When dinners go to Skylight, any meal its recipe box doesn't have gets a recipe, and each night links to its recipe." },
     { path: "meals.emailTo", label: "Send to", type: "email" },
+  ] },
+  { id: "calendarReminders", title: "Calendar reminders", description: "Reminders from your Google calendars. Needs the Google connector.", fields: [
+    { path: "calendarReminders.tomorrow", label: "Evening heads-up about tomorrow's events", type: "toggle", help: "One pop-up listing tomorrow's events, only on days that have some." },
+    { path: "calendarReminders.tomorrowTime", label: "Heads-up time", type: "time", help: "Before quiet hours start, or it waits until morning and is skipped." },
+    { path: "calendarReminders.beforeEach", label: "Remind me before each timed event", type: "toggle", help: "Google can already alert your phone, and these count toward the daily limit." },
+    { path: "calendarReminders.beforeMinutes", label: "How long before (minutes)", type: "number", min: 5, max: 1440 },
+    { path: "calendarReminders.prep", label: "Planning reminders for events that need prep", type: "toggle" },
+    { path: "calendarReminders.prepDays", label: "Planning reminders (days before)", type: "numberList" },
+    { path: "calendarReminders.prepWords", label: "Events that need prep have these words", type: "textList", help: "Matched in the event's title, e.g. party, trip, recital." },
   ] },
   { id: "models", title: "Models and spending", description: "Which model does each job, and the monthly cap.", fields: [
     { path: "models.chat", label: "Chat model", type: "text", help: "Any OpenRouter model id." },

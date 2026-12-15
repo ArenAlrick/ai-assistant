@@ -5,7 +5,9 @@ import { applyPendingRestore, Backups, type ShareFactory } from "./backup.ts";
 import { PROFILE_PATH } from "./config.ts";
 import { ConnectorRegistry } from "./connectors.ts";
 import { Db, nowIso } from "./db.ts";
+import { mealPlanEmail, groceryEmail } from "./email.ts";
 import { EventHub } from "./events.ts";
+import { Google, googleError, type Fetch as GoogleFetch } from "./google.ts";
 import { Lists } from "./lists.ts";
 import { OpenRouter } from "./llm/openrouter.ts";
 import { groceryChanges, type GroceryChanges } from "./grocery.ts";
@@ -33,7 +35,7 @@ import type { SecretStore } from "./secrets.ts";
 import { SettingsStore } from "./settings.ts";
 import { Skills } from "./skills.ts";
 import { HOME_ID, Spaces, type Space } from "./spaces.ts";
-import { defaultAuth, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
+import { defaultAuth, plainError, SkylightApi, SkylightSync, type Fetch, type MealsSent, type RecipeOptions, type SkylightAuth } from "./skylight.ts";
 import { notify } from "./system.ts";
 import { Spending } from "./usage.ts";
 import { addDays, localDate, localParts, hhmmToMinutes, weekday, ymdStr } from "./time.ts";
@@ -52,7 +54,11 @@ export type AppOptions = {
   restart?: () => boolean;
   /** Test seam: how network folders are reached (gvfs by default). */
   shareFactory?: ShareFactory;
+  /** Test seam for Google: the fetch used for sign-in, Calendar and Gmail. */
+  googleFetch?: GoogleFetch;
 };
+
+export type EmailResult = { sent: true; to: string } | { skipped: string } | { error: string };
 
 export class App {
   readonly db: Db;
@@ -71,6 +77,7 @@ export class App {
   readonly secrets: SecretStore;
   readonly connectors: ConnectorRegistry;
   readonly skylight: SkylightSync;
+  readonly google: Google;
   readonly assistant: Assistant;
   readonly backups: Backups;
   readonly llmFactory: (key: string) => OpenRouter;
@@ -78,6 +85,8 @@ export class App {
   private stopped = true; // the scheduler runs only after start()
   private dailyRunning = false;
   private notifyDesktop: boolean;
+  private calendarPlannedAt = 0;
+  private calendarPlanning = false;
 
   constructor(o: AppOptions) {
     const profilePath = o.profilePath ?? PROFILE_PATH;
@@ -102,8 +111,13 @@ export class App {
     this.skylight = new SkylightSync(this.db, this.lists, () => new SkylightApi(this.secrets, skylightAuth, skylightFetch), (st) => {
       this.events.emit("list", { list: "grocery", items: this.lists.items("grocery"), sync: st });
     });
-    this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => this.events.emit("connectors", {}), this.llmFactory,
-      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight });
+    this.google = new Google(this.db, this.secrets, o.googleFetch ?? ((url, init) => fetch(url, init)));
+    this.google.onBrowserReturn(() => this.events.emit("connector-return", { id: "google" }));
+    this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, () => {
+      this.events.emit("connectors", {});
+      this.calendarPlannedAt = 0; // calendars may have changed: re-plan their reminders
+      this.wakeScheduler();
+    }, this.llmFactory, { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight }, this.google);
     this.assistant = new Assistant(this);
     this.mealPlanner = new MealPlanner(this);
     this.backups = new Backups({
@@ -128,12 +142,14 @@ export class App {
     this.spaces.onChange(() => this.events.emit("spaces", {}));
     this.settings.onChange((s) => {
       this.events.emit("settings", s);
+      this.calendarPlannedAt = 0;
       this.wakeScheduler();
     });
     this.reminders.onDeliver((n) => {
       this.events.emit("nudge", n);
       const s = this.settings.get();
       if (this.notifyDesktop && s.notifications.desktop) notify(n.title, n.body, { appName: s.general.assistantName || "Assistant", sound: s.notifications.sound });
+      if (n.kind === "grocery_list") void this.emailGroceryList(n.key.slice("grocery_list:".length));
     });
   }
 
@@ -151,6 +167,7 @@ export class App {
     try {
       next = this.reminders.tick(new Date());
       this.maybeDaily();
+      this.maybePlanCalendar();
     } catch (e) {
       console.error("scheduler tick failed", e);
       next = new Date(Date.now() + 60_000);
@@ -159,6 +176,30 @@ export class App {
     this.timer = setTimeout(() => this.wakeScheduler(), delay);
     this.timer.unref?.();
     this.db.setKv("scheduler", { lastTick: nowIso(), nextTick: nowIso(new Date(Date.now() + delay)) });
+  }
+
+  /** Every half hour or so (and right after settings or calendars change), refresh calendar reminders. */
+  private maybePlanCalendar(): void {
+    if (this.calendarPlanning || Date.now() - this.calendarPlannedAt < 30 * 60_000) return;
+    this.calendarPlanning = true;
+    this.calendarPlannedAt = Date.now();
+    this.planCalendarReminders()
+      .then((created) => { if (created) this.wakeScheduler(); })
+      .catch((e) => console.error("calendar reminders:", googleError(e)))
+      .finally(() => (this.calendarPlanning = false));
+  }
+
+  /** Reads Google events from today through the furthest planning lead and plans their reminders. */
+  async planCalendarReminders(now = new Date()): Promise<number> {
+    if (!this.google.config()) return this.reminders.planCalendar([], now); // skips any left over
+    const s = this.settings.get();
+    const tz = s.general.timezone;
+    const today = localDate(now, tz);
+    const days = Math.max(2, ...(s.calendarReminders.prep ? s.calendarReminders.prepDays : [])) + 1;
+    const events = await this.google.events(ymdStr(today), ymdStr(addDays(today, days)), tz);
+    const created = this.reminders.planCalendar(events, now);
+    if (created) this.events.emit("nudges", {});
+    return created;
   }
 
   /** Once a day, at the backup time: backup, memory upkeep, summaries, compaction. */
@@ -280,16 +321,20 @@ export class App {
   }
 
   /**
-   * Passes an approved week on after it's approved or changed: dinners to Skylight's Meals (when
-   * connected and turned on). Problems are returned, not thrown, so an edit is never lost.
+   * Passes an approved week on after it's approved or changed: dinners to Skylight's Meals and the
+   * email with the grocery list (each when connected and turned on). Problems are returned, not thrown, so an edit is never lost.
    */
-  async publishMealWeek(weekStart: string): Promise<{ skylight?: MealsSent | { skipped: string } | { error: string } }> {
-    const out: { skylight?: MealsSent | { skipped: string } | { error: string } } = {};
+  async publishMealWeek(weekStart: string, opts: { waitForGrocery?: boolean } = {}): Promise<{ skylight?: MealsSent | { skipped: string } | { error: string }; email?: EmailResult }> {
+    const out: { skylight?: MealsSent | { skipped: string } | { error: string }; email?: EmailResult } = {};
     try {
       out.skylight = await this.sendMealsToSkylight(weekStart);
     } catch (e) {
       out.skylight = { error: (e as Error).message };
     }
+    // Emails the plan the first time, and again (marked "updated") after a change; never twice for the same plan.
+    // From the Meals tab the grocery review opens next; the email waits for it so the list is complete.
+    const g = opts.waitForGrocery && !this.meals.week(weekStart)?.groceryReviewed ? this.mealGroceryChanges(weekStart) : null;
+    out.email = g && (g.add.length || g.remove.length) ? { skipped: "Sent after the grocery review." } : await this.emailMealPlan(weekStart);
     return out;
   }
 
@@ -364,6 +409,55 @@ export class App {
       grocery = { add: c.add.filter((a) => !a.onList).length, remove: c.remove.filter((r) => !replaced.has(r)).length };
     }
     return { ...w, groceryPending: grocery };
+  }
+
+  /** Where emails go: the "Send to" setting, or else the Google account itself. */
+  private emailTo(): string {
+    return this.settings.get().meals.emailTo || this.google.config()!.account;
+  }
+
+  /**
+   * Emails the week's dinners (adults and kids) with the grocery list, once every plan for the week
+   * is approved. An approved plan that changes later is emailed again, marked "updated".
+   */
+  async emailMealPlan(weekStart: string): Promise<EmailResult> {
+    if (!this.google.config()) return { skipped: "Google isn't connected." };
+    if (!this.settings.get().meals.emailPlan) return { skipped: "Emailing the plan is turned off in Settings." };
+    const adults = this.meals.get(weekStart, "adults");
+    const kids = this.meals.get(weekStart, "kids");
+    const plans = [adults, kids].filter((p) => p);
+    if (!plans.length) return { skipped: "There's no meal plan for that week." };
+    if (plans.some((p) => p!.status !== "approved" && p!.status !== "sent")) return { skipped: "Waiting until every plan for the week is approved." };
+    const grocery = this.lists.items("grocery").map((i) => String(i.text));
+    const fingerprint = JSON.stringify([adults?.days, kids?.days]);
+    const key = `email:meal_plan:${weekStart}`;
+    const before = this.db.getKv<string | null>(key, null);
+    if (before === fingerprint) return { skipped: "Already emailed." };
+    try {
+      const r = await this.google.sendEmail({ to: this.emailTo(), ...mealPlanEmail(weekStart, adults, kids, grocery, before != null) });
+      this.db.setKv(key, fingerprint);
+      return { sent: true, to: r.to };
+    } catch (e) {
+      return { error: googleError(e) };
+    }
+  }
+
+  /** Emails the grocery list on shopping day (once per day, and only when there's something on it). */
+  async emailGroceryList(date: string): Promise<EmailResult> {
+    if (!this.google.config()) return { skipped: "Google isn't connected." };
+    if (!this.settings.get().meals.emailPlan) return { skipped: "Emailing the grocery list is turned off in Settings." };
+    const items = this.lists.items("grocery").map((i) => String(i.text));
+    if (!items.length) return { skipped: "The grocery list is empty." };
+    const key = `email:grocery:${date}`;
+    if (this.db.getKv(key, null)) return { skipped: "Already emailed today." };
+    try {
+      const r = await this.google.sendEmail({ to: this.emailTo(), ...groceryEmail(date, items) });
+      this.db.setKv(key, nowIso());
+      return { sent: true, to: r.to };
+    } catch (e) {
+      console.error("grocery email:", googleError(e));
+      return { error: googleError(e) };
+    }
   }
 
   /** How recipes get written: by the planning model, when OpenRouter is connected. */

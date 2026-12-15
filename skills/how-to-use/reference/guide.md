@@ -30,7 +30,10 @@ Skylight's Meals and opens the grocery review: ingredients added up across meals
 left off, untick what you have. Approved weeks stay editable: a change is saved at once, marked
 "changed", sent to Skylight, and can be undone; if it affects the grocery list, a banner offers a
 review. **Food preferences** holds the interview answers and regular nights. New foods get a
-"How did it go?" card the next week.
+"How did it go?" card the next week. With Google connected, the week's
+dinners and the grocery list are emailed to your Gmail once the grocery review is done (or right
+away if there's nothing to review), again marked "updated" if an approved week changes, and the
+grocery list is emailed on shopping day.
 
 ## Lists
 Every list, grouped by space. Each card: check items off, **+ Add item**, **✕** to remove (with
@@ -71,7 +74,9 @@ The coding team (coming in a later update).
 
 ## Settings
 Every option, grouped: General, Appearance, Notifications, People and dates, Meals and
-groceries, Models and spending, Memory, Backups, Coding agents, plus **Connectors**.
+groceries, Calendar reminders, Models and spending, Memory, Backups, Coding agents, plus
+**Connectors** (OpenRouter, Skylight, Google). Google's card has **Change calendars** to pick
+which Google calendars the app reads.
 
 ## Starting and stopping
 - It starts at login and opens its window. To open it again: run `./start-assistant.sh`

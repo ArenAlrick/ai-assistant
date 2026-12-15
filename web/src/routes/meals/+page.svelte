@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { app, toast } from '#lib/state.svelte.ts';
-	import { fmtDay, same, skylightNote, SKIP_LABEL, weekdayName, type Day, type NightResult, type Overview, type Week } from '#lib/meals.ts';
+	import { emailNote, fmtDay, same, skylightNote, SKIP_LABEL, weekdayName, type Day, type NightResult, type Overview, type Week } from '#lib/meals.ts';
 	import SwapDialog from '#lib/components/meals/SwapDialog.svelte';
 	import GroceryDialog from '#lib/components/meals/GroceryDialog.svelte';
 	import FoodPreferences from '#lib/components/meals/FoodPreferences.svelte';
@@ -57,11 +57,20 @@
 			const added: string[] = sk?.recipesAdded ?? [];
 			const where = sk?.sent ? ` ${sk.sent} dinners added to Skylight's Meals.` : sk?.error ? ` Skylight didn't get it: ${sk.error}` : '';
 			const recipes = added.length ? ` Added ${added.length} new ${added.length === 1 ? 'recipe' : 'recipes'} to Skylight: ${added.join(', ')}.` : '';
-			toast(`Approved.${where}${recipes}${sk?.recipeProblem ? ' ' + sk.recipeProblem : ''}`, undefined, recipes || sk?.recipeProblem ? 12000 : 6000);
+			toast(`Approved.${where}${recipes}${sk?.recipeProblem ? ' ' + sk.recipeProblem : ''}${emailNote(r.email)}`, undefined, recipes || sk?.recipeProblem ? 12000 : 6000);
 			if (r.grocery.add.length || r.grocery.remove.length) grocery = w.weekStart;
 		} catch (e) {
 			toast((e as Error).message);
 		}
+	}
+
+	/** The grocery review closed: the week's email (if Google is connected) goes out now, with the full list. */
+	async function groceryClosed(weekStart: string) {
+		grocery = null;
+		load();
+		const r = await api.post(`/api/meals/${weekStart}/email`).catch(() => null);
+		const note = emailNote(r ?? undefined);
+		if (note) toast(note.trim(), undefined, 8000);
 	}
 
 	/** After any change to a night: refresh, and offer Undo. */
@@ -281,7 +290,7 @@
 {#if swap}
 	<SwapDialog {...swap} onclose={() => (swap = null)} ondone={(r, what) => changed(r, what, swap!.weekStart, swap!.date)} />
 {/if}
-{#if grocery}<GroceryDialog weekStart={grocery} onclose={() => { grocery = null; load(); }} />{/if}
+{#if grocery}<GroceryDialog weekStart={grocery} onclose={() => groceryClosed(grocery!)} />{/if}
 {#if interview}<FoodPreferences mode="interview" onclose={() => { interview = false; load(); }} />{/if}
 
 <style>
