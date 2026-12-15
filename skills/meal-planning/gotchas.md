@@ -11,3 +11,7 @@
   ("1 lb", "2 lb"). Write ingredients as "1 lb chicken thighs", not "chicken".
 - **Allergies.** None are recorded today. If one is ever mentioned, save it with importance 1.0
   and pinned, and never plan around it casually.
+- **Meal names become recipe names.** A dinner's name is how Skylight's recipe box is checked:
+  capitals, punctuation and plurals don't matter, but extra words do. Reuse the family's exact
+  name for a dish they already have ("Chicken alfredo", not "Creamy chicken alfredo"), or a
+  second recipe gets added. Put sides in `notes`, not in the meal name.

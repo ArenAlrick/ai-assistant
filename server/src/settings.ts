@@ -37,6 +37,7 @@ export function defaultSettings() {
       planTime: "10:00",
       emailPlan: true,
       calendarPlan: true,
+      addRecipes: true,
       emailTo: "",
     },
     models: {
@@ -93,6 +94,7 @@ export const SCHEMA: Section[] = [
     { path: "meals.planTime", label: "Weekly meal plan time", type: "time" },
     { path: "meals.emailPlan", label: "Email the plan and grocery list", type: "toggle" },
     { path: "meals.calendarPlan", label: "Add dinners to Skylight's Meals", type: "toggle", help: "Sent when you approve the week's plan." },
+    { path: "meals.addRecipes", label: "Add missing recipes to Skylight", type: "toggle", help: "When dinners go to Skylight, any meal its recipe box doesn't have gets a recipe, and each night links to its recipe." },
     { path: "meals.emailTo", label: "Send to", type: "email" },
   ] },
   { id: "models", title: "Models and spending", description: "Which model does each job, and the monthly cap.", fields: [

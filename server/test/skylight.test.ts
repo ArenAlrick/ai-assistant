@@ -4,12 +4,26 @@ import assert from "node:assert/strict";
 import { App } from "../src/app.ts";
 import { MemorySecrets } from "../src/secrets.ts";
 import type { SkylightAuth, Tokens } from "../src/skylight.ts";
+import { OpenRouter } from "../src/llm/openrouter.ts";
+import { formatRecipe, parseRecipe, recipeKey } from "../src/recipes.ts";
 
 type Item = { id: string; label: string; status: string };
 let items: Item[];
 let failMealDeletes = false;
 let extra: Record<string, { label: string; items: Item[] }>; // lists other than Grocery
-let meals: { id: string; date: string; summary: string; note?: string; category: string }[];
+let meals: { id: string; date: string; summary: string; note?: string; category: string; recipe?: string }[];
+let recipes: { id: string; summary: string; description?: string; category: string }[];
+let failRecipeAdds = false;
+let dishesWritten: string[]; // dishes the (fake) model was asked to write a recipe for
+
+/** Fake OpenRouter: answers every recipe request with a small JSON recipe. */
+const llmFetch = (async (_url: string, init: any) => {
+  const body = JSON.parse(init.body);
+  const dish = String(body.messages.at(-1).content).match(/^Dish: (.*)$/m)![1];
+  dishesWritten.push(dish);
+  const content = JSON.stringify({ prep_minutes: 10, cook_minutes: 20, ingredients: [`1 lb ${dish.toLowerCase()}`], steps: ["Cook it.", "Serve it."] });
+  return json({ model: "fake", choices: [{ finish_reason: "stop", message: { role: "assistant", content } }], usage: { prompt_tokens: 50, completion_tokens: 50, cost: 0.0001 } });
+}) as typeof fetch;
 let calls: string[];
 let nextId: number;
 let failWith: number | null;
@@ -84,8 +98,21 @@ const skylightFetch = async (url: string, init: RequestInit) => {
     if (method === "DELETE") { items = items.filter((i) => i !== found); return new Response(null, { status: 204 }); }
   }
   if (path === "/frames/f1/meals/categories") return json({ data: [{ id: "b", attributes: { label: "Breakfast" } }, { id: "d", attributes: { label: "Dinner" } }] });
+  if (path === "/frames/f1/meals/recipes" && method === "GET") {
+    return json({ data: recipes.map((r) => ({ id: r.id, type: "meal_recipe", attributes: { summary: r.summary, description: r.description ?? null },
+      relationships: { meal_category: { data: { id: r.category, type: "meal_category" } } } })) });
+  }
+  if (path === "/frames/f1/meals/recipes" && method === "POST") {
+    if (failRecipeAdds) return json({ error: "boom" }, 500);
+    const r = { id: `r${nextId++}`, summary: body.summary, description: body.description, category: body.meal_category_id };
+    recipes.push(r);
+    return json({ data: { id: r.id, type: "meal_recipe", attributes: r } }, 201);
+  }
   if (path === "/frames/f1/meals/sittings" && method === "POST") {
-    const m = { id: `m${nextId++}`, date: body.date, summary: body.summary, note: body.note, category: body.meal_category_id };
+    // Like Skylight: a meal linked to a recipe must have a blank name, and shows the recipe's.
+    if (body.meal_recipe_id && body.summary !== "") return json({ errors: { summary: ["must be blank"] } }, 422);
+    const linked = recipes.find((r) => r.id === body.meal_recipe_id);
+    const m = { id: `m${nextId++}`, date: body.date, summary: linked ? "" : body.summary, note: body.note, category: body.meal_category_id, recipe: linked?.id };
     meals.push(m);
     return json({ data: { id: m.id } }, 201);
   }
@@ -93,8 +120,8 @@ const skylightFetch = async (url: string, init: RequestInit) => {
     const lo = u.searchParams.get("date_min")!, hi = u.searchParams.get("date_max")!;
     return json({ data: meals.filter((m) => m.date >= lo && m.date <= hi).map((m) => ({
       id: m.id, type: "meal_sitting", attributes: { summary: m.summary, note: m.note ?? null, date: m.date, instances: [m.date], rrule: null },
-      relationships: { meal_category: { data: { id: m.category, type: "meal_category" } } },
-    })) });
+      relationships: { meal_category: { data: { id: m.category, type: "meal_category" } }, meal_recipe: { data: m.recipe ? { id: m.recipe, type: "meal_recipe" } : null } },
+    })), included: recipes.map((r) => ({ id: r.id, type: "meal_recipe", attributes: { summary: r.summary } })) });
   }
   const del = path.match(/^\/frames\/f1\/meals\/sittings\/(\w+)\/instances\/([\d-]+)$/);
   if (del && method === "DELETE" && failMealDeletes) return json({ error: "boom" }, 500);
@@ -115,6 +142,9 @@ let secrets: MemorySecrets;
 beforeEach(() => {
   items = [{ id: "s1", label: "Milk", status: "pending" }, { id: "s2", label: "Bread", status: "completed" }];
   meals = [];
+  recipes = [];
+  failRecipeAdds = false;
+  dishesWritten = [];
   extra = {};
   failMealDeletes = false;
   calls = [];
@@ -123,7 +153,8 @@ beforeEach(() => {
   needCode = false;
   refreshes = 0;
   secrets = new MemorySecrets();
-  app = new App({ dbPath: ":memory:", skillsDir: "skills", secrets, desktopNotifications: false, profilePath: "/nonexistent", skylightAuth: auth, skylightFetch });
+  app = new App({ dbPath: ":memory:", skillsDir: "skills", secrets, desktopNotifications: false, profilePath: "/nonexistent", skylightAuth: auth, skylightFetch,
+    llmFactory: (k) => new OpenRouter(k, llmFetch) });
 });
 
 async function connect() {
@@ -229,6 +260,7 @@ test("meals: approved week goes to Skylight's Meals as dinners with a Kids line;
   await connect();
   app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Salmon" }]);
   app.meals.save("2027-01-03", "kids", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Mac and cheese" }]);
+  app.settings.update({ "meals.addRecipes": false });
   const r = await app.sendMealsToSkylight("2027-01-03");
   assert.deepEqual(r, { sent: 2 });
   assert.deepEqual(meals.map((m) => [m.date, m.summary, m.note ?? "", m.category]), [
@@ -245,6 +277,7 @@ test("meals: approved week goes to Skylight's Meals as dinners with a Kids line;
 
 test("meals: approving adults then kids gives one dinner per night, not two", async () => {
   await connect();
+  app.settings.update({ "meals.addRecipes": false });
   app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Salmon" }], "approved");
   app.meals.save("2027-01-03", "kids", [{ date: "2027-01-04", meal: "Pizza" }, { date: "2027-01-05", meal: "Mac and cheese" }], "approved");
   // Both approvals arrive at once, like two quick clicks.
@@ -258,6 +291,7 @@ test("meals: approving adults then kids gives one dinner per night, not two", as
 
 test("meals: cleans up copies it lost track of, and leaves the family's own meals alone", async () => {
   await connect();
+  app.settings.update({ "meals.addRecipes": false });
   // An earlier send whose ids were never saved, plus meals someone added in Skylight.
   meals.push(
     { id: "old1", date: "2027-01-04", summary: "Chicken and rice", category: "d" },
@@ -282,6 +316,99 @@ test("meals: a failed delete stops the send instead of adding a second copy", as
   failMealDeletes = true;
   await assert.rejects(app.sendMealsToSkylight("2027-01-03"));
   assert.equal(meals.length, 1);
+});
+
+test("recipes: adds the ones Skylight is missing, reuses the ones it has, and links each night", async () => {
+  await connect();
+  await secrets.set("openrouter_api_key", "sk-or-test");
+  recipes.push({ id: "own1", summary: "chicken  and Rice!", category: "d" }, { id: "own2", summary: "Pizzas", category: "b" });
+  app.meals.save("2027-01-03", "adults", [
+    { date: "2027-01-04", meal: "Chicken and rice" },
+    { date: "2027-01-05", meal: "Lemon salmon", ingredients: ["1.5 lb salmon", "2 lemons"] },
+    { date: "2027-01-06", meal: "Turkey tacos" },
+  ]);
+  app.meals.save("2027-01-03", "kids", [
+    { date: "2027-01-04", meal: "Pizza" },
+    { date: "2027-01-05", meal: "Mac and cheese" },
+    { date: "2027-01-06", meal: "Turkey tacos" },
+    { date: "2027-01-07", meal: "Mac & cheese" },
+  ]);
+  const r = await app.sendMealsToSkylight("2027-01-03") as any;
+  assert.deepEqual(r, { sent: 4, recipesAdded: ["Lemon salmon", "Turkey tacos", "Mac and cheese"] });
+  assert.deepEqual(dishesWritten, ["Lemon salmon", "Turkey tacos", "Mac and cheese"], "one recipe per dish, none for dishes Skylight has");
+  const salmon = recipes.find((x) => x.summary === "Lemon salmon")!;
+  assert.equal(salmon.category, "d");
+  assert.match(salmon.description!, /^Serves 4 · Prep 10 min · Cook 20 min\n\nIngredients\n• 1 lb lemon salmon\n\nSteps\n1\. Cook it\.\n2\. Serve it\./);
+  const tacos = recipes.find((x) => x.summary === "Turkey tacos")!;
+  const mac = recipes.find((x) => x.summary === "Mac and cheese")!;
+  assert.deepEqual(meals.map((m) => [m.date, m.recipe, m.note ?? ""]), [
+    ["2027-01-04", "own1", "Kids: Pizza"],
+    ["2027-01-05", salmon.id, "Kids: Mac and cheese"],
+    ["2027-01-06", tacos.id, ""],
+    ["2027-01-07", mac.id, "For the kids"],
+  ]);
+
+  // Approving again (say, the kids' plan after the adults') adds nothing and still replaces the week.
+  const again = await app.sendMealsToSkylight("2027-01-03") as any;
+  assert.deepEqual(again, { sent: 4, recipesAdded: [] });
+  assert.equal(dishesWritten.length, 3);
+  assert.equal(recipes.length, 5);
+  assert.equal(meals.length, 4, "linked dinners are recognised and replaced, not duplicated");
+});
+
+test("recipes: without OpenRouter the dinners still go out and it says why no recipes were added", async () => {
+  await connect();
+  recipes.push({ id: "own1", summary: "Salmon", category: "d" });
+  app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Salmon" }]);
+  const r = await app.sendMealsToSkylight("2027-01-03") as any;
+  assert.equal(r.sent, 2);
+  assert.deepEqual(r.recipesAdded, []);
+  assert.match(r.recipeProblem, /Couldn't write recipes for Chicken and rice: connect OpenRouter/);
+  assert.deepEqual(meals.map((m) => [m.summary, m.recipe]), [["Chicken and rice", undefined], ["", "own1"]], "existing recipes are still linked");
+});
+
+test("recipes: a failed recipe add is reported and the dinners still go out", async () => {
+  await connect();
+  await secrets.set("openrouter_api_key", "sk-or-test");
+  failRecipeAdds = true;
+  app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }, { date: "2027-01-05", meal: "Salmon" }]);
+  const r = await app.sendMealsToSkylight("2027-01-03") as any;
+  assert.equal(r.sent, 2);
+  assert.match(r.recipeProblem, /Couldn't add a recipe for Chicken and rice: Skylight's servers had a problem/);
+  assert.equal(dishesWritten.length, 1, "stops after the first failure instead of paying for more recipes");
+  assert.deepEqual(meals.map((m) => m.summary), ["Chicken and rice", "Salmon"]);
+
+  // Next approval tries again and fills in what's missing.
+  failRecipeAdds = false;
+  const r2 = await app.sendMealsToSkylight("2027-01-03") as any;
+  assert.deepEqual(r2.recipesAdded, ["Chicken and rice", "Salmon"]);
+  assert.equal(meals.length, 2);
+});
+
+test("recipes: turned off in Settings means no recipe calls at all", async () => {
+  await connect();
+  await secrets.set("openrouter_api_key", "sk-or-test");
+  app.settings.update({ "meals.addRecipes": false });
+  app.meals.save("2027-01-03", "adults", [{ date: "2027-01-04", meal: "Chicken and rice" }]);
+  assert.deepEqual(await app.sendMealsToSkylight("2027-01-03"), { sent: 1 });
+  assert.equal(calls.some((c) => c.includes("/recipes")), false);
+  assert.deepEqual(dishesWritten, []);
+});
+
+test("recipes: names match ignoring capitals, punctuation and plurals, but not extra words", () => {
+  assert.equal(recipeKey("Chicken Tacos"), recipeKey("chicken taco"));
+  assert.equal(recipeKey("Mac & Cheese"), recipeKey("mac and cheese"));
+  assert.equal(recipeKey("Grandma's Meatballs!"), recipeKey("grandmas meatball"));
+  assert.equal(recipeKey("Baked potatoes"), recipeKey("baked potato"));
+  assert.equal(recipeKey("Chicken quesadillas"), recipeKey("Chicken Quesadilla"));
+  assert.notEqual(recipeKey("Chicken alfredo with broccoli"), recipeKey("Chicken alfredo"));
+});
+
+test("recipes: model replies are checked and tidied", () => {
+  const d = parseRecipe('Here you go:\n{"prep_minutes": "15", "cook_minutes": 0, "ingredients": ["- 2 cups rice", ""], "steps": ["1. Rinse the rice."]}');
+  assert.equal(formatRecipe(d), "Serves 4 · Prep 15 min\n\nIngredients\n• 2 cups rice\n\nSteps\n1. Rinse the rice.\n\nWritten by your assistant.");
+  assert.throws(() => parseRecipe("Sorry, I can't."), /didn't return a recipe/);
+  assert.throws(() => parseRecipe('{"ingredients": [], "steps": ["x"]}'), /missing ingredients/);
 });
 
 test("calendar: reads Skylight events with who they're for", async () => {

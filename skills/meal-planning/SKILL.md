@@ -24,7 +24,10 @@ message, never the whole list at once. Save every answer with `save_memory`
    (its from-meal-plan reference file).
 7. Delivery: saving with status "approved" adds the week's dinners to Skylight's Meals when
    Skylight is connected and "Add dinners to Skylight's Meals" is on (one entry per night, with a
-   "Kids:" note when the kids eat something different). Check busy nights first with
+   "Kids:" note when the kids eat something different). With "Add missing recipes to Skylight"
+   on, any dinner whose name isn't already in Skylight's recipe box gets a recipe written and
+   added, and each night links to its recipe; the tool's reply lists the new ones, so tell the
+   user. Check busy nights first with
    `view_calendar` and suggest quick meals for them. Email arrives with the Google connector.
 
 ## After the week

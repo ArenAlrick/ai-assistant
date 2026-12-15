@@ -28,7 +28,10 @@
 	async function approve(p: Plan) {
 		const r = await api.post(`/api/meals/${p.weekStart}/${p.audience}/status`, { status: 'approved' });
 		const sk = r.skylight;
-		toast(sk?.sent ? `Approved. ${sk.sent} dinners added to Skylight's Meals.` : sk?.error ? `Approved, but Skylight didn't get it: ${sk.error}` : 'Approved. Ask in chat to add the ingredients to the grocery list.');
+		const added: string[] = sk?.recipesAdded ?? [];
+		const recipes = added.length ? ` Added ${added.length} new ${added.length === 1 ? 'recipe' : 'recipes'} to Skylight: ${added.join(', ')}.` : '';
+		const problem = sk?.recipeProblem ? ` ${sk.recipeProblem}` : '';
+		toast(sk?.sent ? `Approved. ${sk.sent} dinners added to Skylight's Meals.${recipes}${problem}` : sk?.error ? `Approved, but Skylight didn't get it: ${sk.error}` : 'Approved. Ask in chat to add the ingredients to the grocery list.', undefined, recipes || problem ? 12000 : undefined);
 		load();
 	}
 </script>
