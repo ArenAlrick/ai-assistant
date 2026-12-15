@@ -10,7 +10,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 | # | Feature | Status | What it includes |
 |---|---|---|---|
-| 3 | Google connector | 🔨 | Sign in with Google. Read Google Calendar into the Calendar tab and reminders. Send meal plans and grocery lists to your own Gmail when email is turned on. |
+| 3 | Google connector ([#12](https://github.com/ArenAlrick/ai-assistant/pull/12)) | 🔨 | Sign in with Google. Read Google Calendar into the Calendar tab and reminders. Send meal plans and grocery lists to your own Gmail when email is turned on. |
 | 4 | Calendar tab: Google events | ⏭️ | Add Google Calendar events next to the Skylight events already shown. Depends on 3. |
 | 5 | iPhone access | ⏭️ | Reach the app from your iPhone through Tailscale, with a PIN sign-in. Add to Home Screen. Push notifications for reminders. |
 | 7 | Coding agents | ⏭️ | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
