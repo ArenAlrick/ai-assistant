@@ -106,6 +106,32 @@ export async function boot() {
 		plans: () => app.plansVersion++,
 		spaces: () => refreshSpaces(),
 		meals: () => app.mealsVersion++,
-		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors)
-	});
+		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors),
+		attention: () => {
+			if (app.isAppWindow) callAttention();
+		}
+	}, { app: app.isAppWindow });
+}
+
+let flashing: ReturnType<typeof setInterval> | null = null;
+
+/** The app was launched again while this window was open but couldn't be raised: ask the
+ *  desktop to bring it forward and flash the title until it's looked at. */
+function callAttention() {
+	window.focus();
+	if (flashing || document.hasFocus()) return;
+	const original = document.title;
+	let on = false;
+	const stop = () => {
+		if (flashing) clearInterval(flashing);
+		flashing = null;
+		document.title = original;
+		window.removeEventListener('focus', stop);
+	};
+	flashing = setInterval(() => {
+		on = !on;
+		document.title = on ? `● Already open: ${original}` : original;
+	}, 800);
+	window.addEventListener('focus', stop);
+	setTimeout(stop, 30_000);
 }

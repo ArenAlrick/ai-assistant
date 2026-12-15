@@ -10,6 +10,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 | # | Feature | Status | What it includes |
 |---|---|---|---|
+| 16 | One window at a time | 🔨 | Opening the app (app menu, login, or the sidebar's "Open desktop app" button) brings the window that's already open to the front, moving it to your current workspace and un-minimizing it, instead of opening a second one. If the desktop can't raise windows, a pop-up says it's already open and the window's title flashes. |
 | 3 | Google connector | ⏭️ | Sign in with Google. Read Google Calendar into the Calendar tab and reminders. Send meal plans and grocery lists to your own Gmail when email is turned on. |
 | 4 | Calendar tab: Google events | ⏭️ | Add Google Calendar events next to the Skylight events already shown. Depends on 3. |
 | 5 | iPhone access | ⏭️ | Reach the app from your iPhone through Tailscale, with a PIN sign-in. Add to Home Screen. Push notifications for reminders. |

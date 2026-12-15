@@ -26,6 +26,16 @@ export function findAppBrowser(): string[] | null {
   return null;
 }
 
+export type FocusResult = "focused" | "none" | "unsupported";
+
+/** Brings an already-open app window to the front (see scripts/focus-window.sh). */
+export function focusDesktopWindow(): FocusResult {
+  const script = join(REPO_ROOT, "scripts", "focus-window.sh");
+  if (!existsSync(script)) return "unsupported";
+  const status = spawnSync(script, [], { stdio: "ignore", timeout: 5000 }).status;
+  return status === 0 ? "focused" : status === 1 ? "none" : "unsupported";
+}
+
 /** Opens the UI as its own window (no tabs or address bar). Falls back to a normal browser tab. */
 export function openDesktopWindow(url: string): { method: string } {
   const browser = findAppBrowser();
