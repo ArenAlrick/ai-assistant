@@ -25,7 +25,9 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 Ideas waiting for a spot in the order. Ask in chat to add one or to move one up.
 
-_None yet._
+| # | Feature | Status | What it includes |
+|---|---|---|---|
+| 21 | Getting-to-know-you interview | 💡 | A guided interview, like the food interview, that fills the assistant's memory with a full picture of you: you, your family, work and experience, hobbies, goals, finances, home and routines. Each answer is saved as a memory you can see and edit. Sensitive answers are marked private and protected so they don't leave the computer unless needed, and only go to AI providers that keep nothing. Design questions pending. |
 
 ## Done
 
