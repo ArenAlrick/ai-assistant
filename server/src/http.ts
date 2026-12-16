@@ -400,7 +400,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   });
   route("GET", "/api/models", () => app.db.getKv("openrouter:models", { at: null, models: [] }));
 
-  // --- iPhone: PIN sign-in, signed-in phones, notifications ---
+  // --- Phones: PIN sign-in, signed-in phones, notifications ---
   route("GET", "/api/remote/me", ({ remote, device }) => ({
     remote, signedIn: !remote || !!device, device, hasPin: app.remote.hasPin(), lockedForSec: app.remote.lockedFor(), pinLength: PIN_LENGTH,
   }));
@@ -422,7 +422,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("DELETE", "/api/remote/devices/:id", ({ params }) => ({ ok: app.remote.signOut(num(params.id)) }));
   route("GET", "/api/push/key", async () => ({ publicKey: await app.push.publicKey() }));
   route("POST", "/api/push/subscribe", ({ body, device }) => {
-    if (!device) throw new HttpError(400, "Notifications are turned on from the iPhone's Home Screen app.");
+    if (!device) throw new HttpError(400, "Notifications are turned on from the app on the phone.");
     try {
       app.push.subscribe(device.id, body?.subscription);
     } catch (e) {
@@ -438,7 +438,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     return { ok: true };
   });
   route("POST", "/api/push/test", async ({ device }) => {
-    if (!device) throw new HttpError(400, "Send a test from the iPhone, or use Test on the iPhone connector.");
+    if (!device) throw new HttpError(400, "Send a test from the phone, or use Test on the Phone connector.");
     return app.push.send({ title: "Test notification", body: "Notifications from your assistant are working.", url: "/today", tag: "test", badge: app.reminders.active().length }, { sessionId: device.id });
   });
   // --- coding team ---
@@ -584,6 +584,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
         { src: "/icon.svg", sizes: "any", type: "image/svg+xml" },
         { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
         { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+        // Android crops home screen icons to its own shape; this one fills the whole square.
+        { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
       ],
     }));
   };
@@ -614,7 +616,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
       if (remote) {
         if (!remoteHostOk(req.headers.host)) return send(res, 421, { error: "Unexpected host" });
         if (!app.remote.hasPin()) {
-          const msg = "iPhone access isn't set up yet. On the computer, open Settings > Connectors > iPhone.";
+          const msg = "Phone access isn't set up yet. On the computer, open Settings > Connectors > Phone.";
           return url.pathname.startsWith("/api/") ? send(res, 403, { error: msg }) : htmlPage(res, 403, "Almost there", msg);
         }
         device = app.remote.session(readCookie(req.headers.cookie, SESSION_COOKIE));

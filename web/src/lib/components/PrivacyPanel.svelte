@@ -57,7 +57,7 @@
 			<li><strong>Gmail and Skylight</strong> get meal plans, grocery lists and recipes. Never memories.</li>
 			<li><strong>The coding team</strong> sends code and your job description to its model. Never memories.</li>
 			<li><strong>Network backups</strong> are encrypted with your passphrase before they leave.</li>
-			<li><strong>Your iPhone</strong> reaches the app only through Tailscale, with your PIN.</li>
+			<li><strong>Your phone</strong> reaches the app only through Tailscale, with your PIN.</li>
 		</ul>
 	</div>
 {/if}

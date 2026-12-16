@@ -36,16 +36,16 @@ Your personal details (family, dates, email) never go in this repo. They live in
 
 - **Coding team:** needs [Git](https://git-scm.com/downloads) (on Windows, Git for Windows, whose Git Bash runs the team's commands) and the [GitHub CLI](https://cli.github.com) for pushes. There's no sandbox like Linux's bubblewrap, so any command that names a file outside the project asks you first.
 - **Network backups:** SMB and SFTP (NFS is Linux only).
-- **iPhone:** the Connect iPhone wizard has a Download Tailscale button; install it, sign in, and carry on.
+- **Phone:** the Phone connector's wizard has a Download Tailscale button; install it, sign in, and carry on.
 
-## Use it from your iPhone
+## Use it from your phone (iPhone or Android)
 
-Install [Tailscale](https://tailscale.com), a free private network between your own devices, and sign the computer in (the wizard below links to it). Each person who installs the app uses their own Tailscale account, so nobody's phone can see anyone else's assistant. Then open **Settings > Connectors > iPhone** on the computer: it turns on the app's private HTTPS address, sets a 6-digit PIN, and shows a QR code to scan with the iPhone (which needs the Tailscale app, signed in to the same account). Add the app to the Home Screen from Safari's Share menu and turn on notifications from the banner.
+Install [Tailscale](https://tailscale.com), a free private network between your own devices, and sign the computer in (the wizard below links to it). Each person who installs the app uses their own Tailscale account, so nobody's phone can see anyone else's assistant. Then open **Settings > Connectors > Phone** on the computer: it asks iPhone or Android, turns on the app's private HTTPS address, sets a 6-digit PIN, and shows a QR code to scan with the phone (which needs the Tailscale app, signed in to the same account). On an iPhone, add the app to the Home Screen from Safari's Share menu; on Android, tap **Install** on the banner in Chrome (or Chrome's ⋮ menu > Install app). Then turn on notifications from the banner in the installed app.
 
 - Only devices on your Tailscale account can reach the app; nothing is opened to the internet.
 - A phone stays signed in for 90 days. Five wrong PINs lock sign-in for 15 minutes. The computer never asks for the PIN.
-- Reminders go to the phone as notifications (iOS 16.4+, Home Screen app only), with the same quiet hours and daily limit, and the icon shows how many are waiting.
-- Connectors, the PIN and backups can only be changed on the computer. Signed-in phones are listed under the iPhone connector, each with Sign out.
+- Reminders go to the phone as notifications (iPhone: iOS 16.4+, Home Screen app only; Android: the app installed from Chrome), with the same quiet hours and daily limit. On iPhone the icon shows how many are waiting. Reminders are sent at high priority so a sleeping Android phone shows them right away.
+- Connectors, the PIN and backups can only be changed on the computer. Signed-in phones are listed under the Phone connector, each with Sign out.
 
 ## How it runs
 

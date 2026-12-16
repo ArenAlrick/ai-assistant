@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-// Shows reminders sent to the iPhone (Web Push) and opens the app when one is tapped. It doesn't
+// Shows reminders sent to the phone (Web Push) and opens the app when one is tapped. It doesn't
 // cache pages, so the app is always the version the computer is running.
 declare const self: ServiceWorkerGlobalScope;
 
@@ -17,7 +17,7 @@ self.addEventListener('push', (e) => {
 	}
 	const nav = self.navigator as WorkerNavigator & { setAppBadge?: (n?: number) => Promise<void> };
 	e.waitUntil(Promise.all([
-		self.registration.showNotification(p.title, { body: p.body, tag: p.tag, icon: '/icon-192.png', data: { url: p.url ?? '/today' } }),
+		self.registration.showNotification(p.title, { body: p.body, tag: p.tag, icon: '/icon-192.png', badge: '/badge-96.png', data: { url: p.url ?? '/today' } }),
 		typeof p.badge === 'number' && nav.setAppBadge ? nav.setAppBadge(p.badge).catch(() => {}) : Promise.resolve()
 	]));
 });

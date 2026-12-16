@@ -21,5 +21,5 @@ export const GROUPS: { id: Tab['group']; label: string }[] = [
 	{ id: 'assistant', label: 'Assistant' }
 ];
 
-// Shown in the iPhone bottom bar; the rest live under "More".
+// Shown in the phone's bottom bar; the rest live under "More".
 export const MOBILE_TABS = ['Chat', 'Today', 'Meals', 'Plans'];

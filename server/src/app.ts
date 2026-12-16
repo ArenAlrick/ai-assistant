@@ -151,7 +151,7 @@ export class App {
     this.remote.onChange(() => this.events.emit("phones", {}));
     this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, onConnectorChange, this.llmFactory,
       { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight, github: o.githubConnector }, this.google,
-      new IphoneConnector(this.remote, this.tailscale, this.push, onConnectorChange));
+      new IphoneConnector(this.db, this.remote, this.tailscale, this.push, onConnectorChange));
     this.assistant = new Assistant(this);
     this.agents = new CodingTeam(this, { github: o.agentsGithub, workRoot: o.agentsWorkRoot });
     this.mealPlanner = new MealPlanner(this);
@@ -186,10 +186,10 @@ export class App {
       this.events.emit("nudge", n);
       const s = this.settings.get();
       if (this.notifyDesktop && s.notifications.desktop) notify(n.title, n.body, { appName: s.general.assistantName || "Assistant", sound: s.notifications.sound });
-      // The same reminder goes to every iPhone with notifications on (quiet hours and the daily
+      // The same reminder goes to every phone with notifications on (quiet hours and the daily
       // limit were already applied when it was delivered).
       if (s.notifications.phonePush && this.push.count()) {
-        void this.push.send({ title: n.title, body: n.body, url: `/today?nudge=${n.id}`, tag: `nudge-${n.id}`, badge: this.reminders.active().length })
+        void this.push.send({ title: n.title, body: n.body, url: `/today?nudge=${n.id}`, tag: `nudge-${n.id}`, badge: this.reminders.active().length, urgent: true })
           .catch((e) => console.error("phone notification failed", e));
       }
       if (n.kind === "grocery_list") void this.emailGroceryList(n.key.slice("grocery_list:".length));
@@ -203,13 +203,13 @@ export class App {
     this.agents.pump();
   }
 
-  /** A pop-up (and iPhone notification) for something that needs you, held back during quiet hours. The app still shows it. */
+  /** A pop-up (and phone notification) for something that needs you, held back during quiet hours. The app still shows it. */
   alert(title: string, body: string, url = "/agents"): void {
     const s = this.settings.get();
     if (inQuietHours(new Date(), s.general.timezone, s.notifications.quietStart, s.notifications.quietEnd)) return;
     if (this.notifyDesktop && s.notifications.desktop) notify(title, body, { appName: s.general.assistantName || "Assistant", sound: s.notifications.sound });
     if (s.notifications.phonePush && this.push.count()) {
-      void this.push.send({ title, body, url, tag: `alert-${Date.now()}` }).catch((e) => console.error("phone notification failed", e));
+      void this.push.send({ title, body, url, tag: `alert-${Date.now()}`, urgent: true }).catch((e) => console.error("phone notification failed", e));
     }
   }
 
