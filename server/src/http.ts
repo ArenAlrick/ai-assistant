@@ -7,6 +7,8 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import type { App } from "./app.ts";
+import { mergeEvents } from "./calendar.ts";
+import { googleError } from "./google.ts";
 import { describeShare } from "./netshare.ts";
 import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
@@ -260,12 +262,21 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     const from = query.get("from") ?? "";
     const to = query.get("to") ?? "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new HttpError(400, "from and to must be YYYY-MM-DD");
-    if (!app.skylight.config()) return { connected: false, events: [] };
-    try {
-      return { connected: true, events: await app.skylight.events(from, to, app.settings.get().general.timezone) };
-    } catch (e) {
-      return { connected: true, events: [], error: plainError(e) };
-    }
+    const tz = app.settings.get().general.timezone;
+    // Both calendars load at once; one failing still shows the other, with a note about the failure.
+    const load = async <T>(connected: boolean, get: () => Promise<T[]>, why: (e: unknown) => string) => {
+      if (!connected) return { status: { connected: false }, events: [] as T[] };
+      try {
+        return { status: { connected: true }, events: await get() };
+      } catch (e) {
+        return { status: { connected: true, error: why(e) }, events: [] as T[] };
+      }
+    };
+    const [google, skylight] = await Promise.all([
+      load(!!app.google.config(), () => app.google.events(from, to, tz), googleError),
+      load(!!app.skylight.config(), () => app.skylight.events(from, to, tz), plainError),
+    ]);
+    return { sources: { google: google.status, skylight: skylight.status }, events: mergeEvents(google.events, skylight.events) };
   });
 
   // --- settings ---
