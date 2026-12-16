@@ -1,25 +1,36 @@
 <script lang="ts">
 	// Every plan in one place, laid out like the Lists tab: a picker on the left (soonest first, each
-	// with a status dot and days left, and a search that also looks in notes and tasks) and the chosen
-	// plan open on the right, editable in place. On a narrow window or a phone it's one or the other:
-	// the picker first, then the plan with a back button.
+	// with a status dot and days left, and a search that also looks in the plan's lists and notes) and
+	// the chosen plan open on the right. On a narrow window or a phone it's one or the other: the picker
+	// first, then the plan with a back button.
+	// A plan itself is just the timeline: date, countdown, status and reminders. The planning work
+	// (tasks, lists, notes, budget) lives in the occasion's space, shown here and editable in place.
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.ts';
-	import { app, toast } from '#lib/state.svelte.ts';
+	import { app, refreshSpaces, toast, type ListInfo, type Space } from '#lib/state.svelte.ts';
+	import ListCard from '#lib/components/ListCard.svelte';
+	import NewListDialog from '#lib/components/NewListDialog.svelte';
 	import NewPlanDialog from '#lib/components/NewPlanDialog.svelte';
 
-	type Plan = { status: string; notes: string; checklist: { text: string; done: boolean }[]; budget: string };
-	type Occ = { key: string; name: string; kind: string; date: { y: number; m: number; d: number }; daysLeft: number; detail: string; planningHint: string; plan: Plan; space: string | null; once?: boolean };
+	type Occ = {
+		key: string; name: string; kind: string; date: { y: number; m: number; d: number }; daysLeft: number; detail: string; planningHint: string;
+		plan: { status: string }; space: string | null; once?: boolean; budget: string; openTasks: number; searchText: string[];
+		lastYearTodo: { year: number; count: number } | null;
+	};
+	type Note = { id: number; content: string };
 	const LAST = 'plans.last';
 
 	let occasions = $state<Occ[]>([]);
 	let loaded = $state(false);
-	let newTask = $state('');
 	let query = $state('');
 	let newPlan = $state(false);
+	let newList = $state(false);
 	let confirmRemove = $state(false);
+	let noteText = $state('');
+	let firstTask = $state('');
+	let busy = $state(false);
 
 	async function load() {
 		occasions = await api.get('/api/occasions');
@@ -27,6 +38,9 @@
 	}
 	$effect(() => {
 		app.plansVersion;
+		app.listsVersion;
+		app.memoryVersion;
+		app.spaces;
 		load();
 	});
 
@@ -38,23 +52,47 @@
 	// On a phone, the plan shows only once one is picked (the address has ?plan=).
 	const phoneView = $derived(asked ? 'plan' : 'picker');
 
+	// The open plan's space: its lists and notes.
+	let space = $state<Space | null>(null);
+	let lists = $state<ListInfo[]>([]);
+	let notes = $state<Note[]>([]);
+	async function loadSpace(slug: string | null) {
+		if (!slug) {
+			space = null;
+			lists = [];
+			notes = [];
+			return;
+		}
+		const r = await api.get(`/api/spaces/${encodeURIComponent(slug)}`);
+		space = r.space;
+		// The To do list comes first.
+		lists = [...r.lists].sort((a: ListInfo, b: ListInfo) => Number(b.title.toLowerCase() === 'to do') - Number(a.title.toLowerCase() === 'to do'));
+		notes = r.notes;
+	}
+	$effect(() => {
+		app.listsVersion;
+		app.memoryVersion;
+		app.spaces;
+		loadSpace(selected?.space ?? null);
+	});
+
 	function pick(key: string) {
 		localStorage.setItem(LAST, key);
 		remembered = key;
-		newTask = '';
 		confirmRemove = false;
+		noteText = '';
+		firstTask = '';
 		goto(`?plan=${encodeURIComponent(key)}`, { reset: matchMedia('(max-width: 760px)').matches });
 	}
 	function back() {
 		goto('/plans');
 	}
 
-	// Search: a plan matches by its name or details, or by words in its notes or tasks (shown under it).
+	// Search: a plan matches by its name or details, or by words in its space's lists and notes (shown under it).
 	const q = $derived(query.trim().toLowerCase());
 	function hits(o: Occ): string[] {
 		if (!q) return [];
-		const lines = [...o.plan.checklist.map((c) => c.text), ...o.plan.notes.split('\n')];
-		return lines.filter((t) => t.toLowerCase().includes(q)).slice(0, 3);
+		return o.searchText.flatMap((t) => t.split('\n')).filter((t) => t.toLowerCase().includes(q)).slice(0, 3);
 	}
 	const filtered = $derived(q ? occasions.filter((o) => `${o.name} ${o.detail}`.toLowerCase().includes(q) || hits(o).length) : occasions);
 	function searchKey(e: KeyboardEvent) {
@@ -66,40 +104,83 @@
 	const daysLabel = (n: number) => (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `${n} days`);
 	const shortDays = (n: number) => (n === 0 ? 'Today' : `${n}d`);
 	const dateLabel = (d: Occ['date']) => new Date(d.y, d.m - 1, d.d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+	const planUrl = (o: Occ) => `/api/plans/${encodeURIComponent(o.key)}/${o.date.y}`;
 
-	async function save(o: Occ, patch: Partial<Plan>) {
-		o.plan = { ...o.plan, ...patch };
-		const r = await api.post(`/api/plans/${encodeURIComponent(o.key)}/${o.date.y}`, patch);
-		if (r.space) o.space = r.space.slug;
-		return r;
-	}
-	function addTask(o: Occ) {
-		if (!newTask.trim()) return;
-		save(o, { checklist: [...o.plan.checklist, { text: newTask.trim(), done: false }] });
-		newTask = '';
-	}
-	function toggle(o: Occ, i: number) {
-		save(o, { checklist: o.plan.checklist.map((c, j) => (j === i ? { ...c, done: !c.done } : c)) });
-	}
-	function removeTask(o: Occ, i: number) {
-		save(o, { checklist: o.plan.checklist.filter((_, j) => j !== i) });
-	}
-	// Starting to plan gives the occasion its own space; planning happens in that space's chat.
-	async function planInChat(o: Occ) {
-		if (!o.space) {
-			const r = await save(o, o.plan.status === 'not_started' || o.plan.status === 'skipped' ? { status: 'planning' } : {});
-			if (r.space) toast(`Made a space for ${o.name}. Its lists and notes stay together there.`);
+	async function setStatus(o: Occ, status: string) {
+		o.plan = { status };
+		const r = await api.post(planUrl(o), { status });
+		if (r.space && !o.space) {
+			o.space = r.space.slug;
+			await refreshSpaces();
 		}
+	}
+	// Start planning: the occasion gets its space, with an empty To do list.
+	async function start(o: Occ): Promise<{ todo: string; space: Space } | undefined> {
+		busy = true;
+		try {
+			const r = await api.post(`${planUrl(o)}/start`, {});
+			o.plan = { status: r.status };
+			if (!o.space) {
+				o.space = r.space.slug;
+				toast(`Made a space for ${o.name}. Its tasks, lists and notes stay together there.`);
+				await refreshSpaces();
+			}
+			return r;
+		} catch (e) {
+			toast((e as Error).message);
+		} finally {
+			busy = false;
+		}
+	}
+	async function addFirstTask(o: Occ) {
+		const text = firstTask.trim();
+		if (!text) return;
+		const r = await start(o);
+		if (!r) return;
+		await api.post(`/api/lists/${encodeURIComponent(r.todo)}`, { items: [text] });
+		firstTask = '';
+		app.listsVersion++;
+	}
+	async function chat(o: Occ) {
+		const slug = o.space ?? (await start(o))?.space?.slug;
 		sessionStorage.setItem('draft', `Let's plan ${o.name}.`);
-		goto(o.space ? `/spaces/${o.space}?tab=Chat` : '/');
+		goto(slug ? `/spaces/${slug}?tab=Chat` : '/');
+	}
+	async function copyLastYear(o: Occ) {
+		const r = await api.post(`${planUrl(o)}/copy-last-year`, {});
+		toast(r.copied.length ? `Copied ${r.copied.length} task${r.copied.length === 1 ? '' : 's'} from last year` : 'Nothing to copy');
+		app.listsVersion++;
+		load();
+	}
+	async function saveBudget(value: string) {
+		if (!space || value.trim() === space.budget) return;
+		space = await api.patch(`/api/spaces/${space.slug}`, { budget: value.trim() });
+	}
+	async function addNote() {
+		if (!noteText.trim() || !space) return;
+		await api.post('/api/memory', { content: noteText.trim(), subject: space.name, kind: 'plan', spaceId: space.id });
+		noteText = '';
+		loadSpace(space.slug);
+	}
+	async function editNote(n: Note) {
+		const t = prompt('Edit note', n.content)?.trim();
+		if (!t || t === n.content) return;
+		await api.patch(`/api/memory/${n.id}`, { content: t });
+		loadSpace(space?.slug ?? null);
+	}
+	async function delNote(n: Note) {
+		await api.del(`/api/memory/${n.id}`);
+		toast('Note deleted');
+		loadSpace(space?.slug ?? null);
 	}
 	// Only plans you added here or in Settings can be removed (birthdays live with People, holidays in Settings).
 	const removable = (o: Occ) => o.kind === 'custom' || o.kind === 'anniversary';
 	async function remove(o: Occ) {
 		await api.del(`/api/occasions/${encodeURIComponent(o.key)}`);
-		toast(`Removed "${o.name}"`);
+		toast(o.space ? `Removed "${o.name}". Its space is under Spaces > Archived.` : `Removed "${o.name}"`);
 		confirmRemove = false;
 		if (remembered === o.key) localStorage.removeItem(LAST);
+		await refreshSpaces();
 		await load();
 		goto('/plans', { replaceState: true });
 	}
@@ -116,7 +197,7 @@
 
 	<div class="layout" data-view={phoneView}>
 		<nav class="card picker" aria-label="Your plans">
-			<input type="search" class="search" placeholder="Find a plan, note or task…" bind:value={query} onkeydown={searchKey} aria-label="Find a plan, note or task" />
+			<input type="search" class="search" placeholder="Find a plan, list or note…" bind:value={query} onkeydown={searchKey} aria-label="Find a plan, list or note" />
 			<ul>
 				{#each filtered as o (o.key)}
 					<li>
@@ -128,7 +209,7 @@
 						{#each hits(o) as t}<div class="hit small muted">{t}</div>{/each}
 					</li>
 				{:else}
-					{#if loaded}<li class="small muted none">{q ? `No plan, note or task matches “${query}”.` : 'No plans yet. Add one with + New plan.'}</li>{/if}
+					{#if loaded}<li class="small muted none">{q ? `No plan, list or note matches “${query}”.` : 'No plans yet. Add one with + New plan.'}</li>{/if}
 				{/each}
 			</ul>
 		</nav>
@@ -150,17 +231,22 @@
 							<label class="status">
 								<span class="sr-only">Status</span>
 								<span class="dot {o.plan.status}"></span>
-								<select aria-label="Status for {o.name}" value={o.plan.status} onchange={(e) => save(o, { status: e.currentTarget.value })}>
+								<select aria-label="Status for {o.name}" value={o.plan.status} onchange={(e) => setStatus(o, e.currentTarget.value)}>
 									{#each Object.entries(statusLabel) as [v, l]}<option value={v}>{l}</option>{/each}
 								</select>
 							</label>
 						</header>
 						<div class="row actions">
-							<button class="primary" onclick={() => planInChat(o)}>Plan in chat</button>
-							{#if o.space}<a class="btn" href="/spaces/{o.space}">Open space →</a>{/if}
+							{#if o.space}
+								<button class="primary" onclick={() => chat(o)}>Chat about this</button>
+								<a class="btn" href="/spaces/{o.space}">Open space →</a>
+							{:else}
+								<button class="primary" disabled={busy} onclick={() => start(o)}>Start planning</button>
+								<button onclick={() => chat(o)}>Chat about this</button>
+							{/if}
 							{#if removable(o)}
 								{#if confirmRemove}
-									<span class="confirm small">Remove this plan?</span>
+									<span class="confirm small">Remove this plan?{o.space ? ' Its space will be archived.' : ''}</span>
 									<button class="ghost small" onclick={() => (confirmRemove = false)}>Keep</button>
 									<button class="danger small" onclick={() => remove(o)}>Remove</button>
 								{:else}
@@ -169,33 +255,53 @@
 							{/if}
 						</div>
 
-						<div class="cols">
-							<div class="col">
-								<h3>Checklist</h3>
-								{#if o.plan.checklist.length}
-									<ul class="tasks">
-										{#each o.plan.checklist as c, i}
-											<li>
-												<label><input type="checkbox" checked={c.done} onchange={() => toggle(o, i)} /> <span class:done={c.done}>{c.text}</span></label>
-												<button class="ghost small x" onclick={() => removeTask(o, i)} aria-label="Remove {c.text}">×</button>
-											</li>
-										{/each}
-									</ul>
-								{:else}
-									<p class="small muted">No tasks yet. Ideas: {o.planningHint}.</p>
-								{/if}
-								<form class="row add" onsubmit={(e) => { e.preventDefault(); addTask(o); }}>
-									<input placeholder="Add a task" bind:value={newTask} aria-label="New task" />
-									<button type="submit" disabled={!newTask.trim()}>Add</button>
+						{#if !o.space}
+							<div class="empty-plan">
+								<p class="muted">Nothing planned yet. Ideas: {o.planningHint}.</p>
+								<p class="small muted">Starting gives {o.name} its own space, where its tasks, lists, notes and budget stay together.</p>
+								<form class="row add" onsubmit={(e) => { e.preventDefault(); addFirstTask(o); }}>
+									<input placeholder="Add a first task" bind:value={firstTask} aria-label="First task" />
+									<button type="submit" disabled={!firstTask.trim() || busy}>Add</button>
 								</form>
 							</div>
-							<div class="col">
-								<label for="n-{o.key}"><h3>Notes</h3></label>
-								<textarea id="n-{o.key}" rows="6" placeholder="Ideas, who's coming, gift thoughts…" value={o.plan.notes} onchange={(e) => save(o, { notes: e.currentTarget.value })}></textarea>
-								<label for="b-{o.key}"><h3>Budget</h3></label>
-								<input id="b-{o.key}" placeholder="$200" value={o.plan.budget} onchange={(e) => save(o, { budget: e.currentTarget.value })} />
+						{:else if space && space.slug === o.space}
+							{#if o.lastYearTodo}
+								<div class="offer row">
+									<span>Last year's plan had {o.lastYearTodo.count} task{o.lastYearTodo.count === 1 ? '' : 's'}.</span>
+									<button class="small" onclick={() => copyLastYear(o)}>Copy last year's To do list</button>
+								</div>
+							{/if}
+							<div class="cols">
+								<div class="col">
+									<h3>Lists</h3>
+									<div class="stack lists">
+										{#each lists as l (l.key)}<ListCard list={l} onchange={() => loadSpace(o.space)} />{/each}
+										{#if !lists.length}<p class="small muted">No lists yet. Ideas: {o.planningHint}.</p>{/if}
+										<button class="new-list small" onclick={() => (newList = true)}>+ New list</button>
+									</div>
+								</div>
+								<div class="col">
+									<label for="b-{o.key}"><h3>Budget</h3></label>
+									<input id="b-{o.key}" class="budget" placeholder="$200" value={space.budget} onchange={(e) => saveBudget(e.currentTarget.value)} />
+									<h3>Notes</h3>
+									<form class="row add" onsubmit={(e) => { e.preventDefault(); addNote(); }}>
+										<input placeholder="Ideas, who's coming, gift thoughts…" bind:value={noteText} aria-label="New note" />
+										<button type="submit" disabled={!noteText.trim()}>Add</button>
+									</form>
+									<ul class="notes">
+										{#each notes as n (n.id)}
+											<li>
+												<span class="note">{n.content}</span>
+												<button class="ghost small" onclick={() => editNote(n)}>Edit</button>
+												<button class="ghost small x" onclick={() => delNote(n)} aria-label="Delete note">×</button>
+											</li>
+										{:else}
+											<li class="small muted">No notes yet. What you tell the assistant in this plan's chat is saved here too.</li>
+										{/each}
+									</ul>
+								</div>
 							</div>
-						</div>
+						{/if}
 					</article>
 				{/key}
 			{/if}
@@ -204,6 +310,7 @@
 </div>
 
 {#if newPlan}<NewPlanDialog onclose={() => (newPlan = false)} oncreated={created} />{/if}
+{#if newList && space}<NewListDialog space={space.slug} onclose={() => (newList = false)} oncreated={() => loadSpace(space?.slug ?? null)} />{/if}
 
 <style>
 	.plans-page { max-width: 1200px; }
@@ -249,15 +356,19 @@
 	@container plan-open (min-width: 620px) { .cols { grid-template-columns: 1fr 1fr; } }
 	h3 { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 1rem 0 0.4rem; }
 	label:has(h3) { margin: 0; display: block; }
-	.tasks { list-style: none; padding: 0; margin: 0 0 0.4rem; }
-	.tasks li { display: flex; align-items: center; gap: 0.3rem; border-bottom: 1px solid var(--border); }
-	.tasks label { font-weight: 400; display: flex; gap: 0.5rem; align-items: center; flex: 1; padding: 0.35rem 0; margin: 0; }
-	.tasks input { width: auto; }
 	.x { color: var(--muted); padding: 0.1rem 0.45rem; }
-	.done { text-decoration: line-through; color: var(--muted); }
 	.add { flex-wrap: nowrap; margin-top: 0.4rem; }
 	.add input { flex: 1; }
-	textarea { width: 100%; }
+	.empty-plan { margin-top: 0.8rem; }
+	.empty-plan p { margin: 0.3rem 0; }
+	.offer { margin-top: 0.8rem; padding: 0.55rem 0.8rem; border-radius: var(--radius-sm); background: var(--accent-soft); align-items: center; justify-content: space-between; }
+	.lists { gap: 0.6rem; }
+	.new-list { align-self: flex-start; }
+	.budget { max-width: 12rem; }
+	.notes { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+	.notes li { display: flex; align-items: center; gap: 0.3rem; padding: 0.35rem 0; border-bottom: 1px solid var(--border); }
+	.notes li:last-child { border-bottom: 0; }
+	.note { flex: 1; white-space: pre-wrap; }
 
 	@media (max-width: 760px) {
 		.layout { grid-template-columns: 1fr; }

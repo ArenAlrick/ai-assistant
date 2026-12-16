@@ -104,7 +104,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   // --- spaces ---
   route("GET", "/api/spaces", ({ query }) => app.spaces.list({ archived: query.get("all") === "1" }));
   route("POST", "/api/spaces", ({ body }) => app.spaces.create({
-    name: String(body?.name ?? ""), color: body?.color, date: body?.date || null, description: body?.description ?? "",
+    name: String(body?.name ?? ""), color: body?.color, date: body?.date || null, description: body?.description ?? "", budget: body?.budget ?? "",
   }));
   route("GET", "/api/spaces/:slug", ({ params }) => {
     const sp = spaceOf(params.slug);
@@ -150,9 +150,25 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/lists/:key/clear-done", ({ params }) => ({ cleared: app.lists.clearDone(params.key) }));
 
   // --- people, occasions, plans ---
+  // Each occasion with its space (if planning has started): the budget, open tasks, and the words in
+  // its lists and notes so the Plans search can find them.
   route("GET", "/api/occasions", () => {
     const bySpace = app.spaces.byOccasion();
-    return app.occasions.upcoming(today()).map((o) => ({ ...o, space: bySpace.get(`${o.key}:${o.date.y}`)?.slug ?? null }));
+    return app.occasions.upcoming(today()).map((o) => {
+      const sp = bySpace.get(`${o.key}:${o.date.y}`);
+      if (!sp) return { ...o, space: null, budget: "", openTasks: 0, searchText: [], lastYearTodo: null };
+      const lists = app.lists.all({ spaceId: sp.id });
+      const todo = app.todoList(sp, false);
+      return {
+        ...o, space: sp.slug, budget: sp.budget,
+        openTasks: todo ? lists.find((l) => l.key === todo)!.open : 0,
+        searchText: [
+          ...lists.flatMap((l) => [l.title, ...app.lists.items(l.key, true).map((i) => i.text as string)]),
+          ...app.memory.list({ spaceId: sp.id, limit: 200 }).map((m) => m.content),
+        ],
+        lastYearTodo: app.lastYearTodo(o.key, o.date.y) ?? null,
+      };
+    });
   });
   route("GET", "/api/people", () => app.occasions.people());
   route("POST", "/api/people", ({ body }) => (app.occasions.upsertPerson(body), app.wakeScheduler(), { ok: true }));
@@ -162,10 +178,22 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     app.wakeScheduler();
     return { key };
   });
-  route("DELETE", "/api/occasions/:key", ({ params }) => (app.occasions.removeOccasion(decodeURIComponent(params.key)), { ok: true }));
+  route("DELETE", "/api/occasions/:key", ({ params }) => (app.removeOccasion(decodeURIComponent(params.key)), { ok: true }));
   route("POST", "/api/plans/:key/:year", ({ params, body }) => {
-    const space = app.updatePlan(decodeURIComponent(params.key), num(params.year), body ?? {});
+    const space = app.updatePlan(decodeURIComponent(params.key), num(params.year), { status: body?.status });
     return { ...app.occasions.getPlan(decodeURIComponent(params.key), num(params.year)), space: space ?? null };
+  });
+  // Start planning: the plan gets its space (and "planning" if it hadn't started).
+  route("POST", "/api/plans/:key/:year/start", ({ params }) => {
+    const key = decodeURIComponent(params.key);
+    const space = app.startPlan(key, num(params.year));
+    if (!space) throw new HttpError(404, "No such plan.");
+    return { ...app.occasions.getPlan(key, num(params.year)), space, todo: app.todoList(space) };
+  });
+  route("POST", "/api/plans/:key/:year/copy-last-year", ({ params }) => {
+    const copied = app.copyLastYearTodo(decodeURIComponent(params.key), num(params.year));
+    app.events.emit("plans", {});
+    return { copied };
   });
 
   // --- memory ---

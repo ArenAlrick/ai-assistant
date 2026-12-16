@@ -30,7 +30,7 @@ export type NightChange = {
 };
 import { MemoryStore } from "./memory.ts";
 import { modelRecipeWriter } from "./recipes.ts";
-import { Occasions } from "./occasions.ts";
+import { type Occasion, Occasions } from "./occasions.ts";
 import { Reminders } from "./reminders.ts";
 import type { SecretStore } from "./secrets.ts";
 import { SettingsStore } from "./settings.ts";
@@ -156,6 +156,7 @@ export class App {
     if (restored) this.db.setKv("backups:restoredAt", nowIso());
 
     if (this.occasions.importProfile(profilePath)) this.events.emit("profile", {});
+    this.movePlansToSpaces();
 
     this.memory.onChange((e) => this.events.emit("memory", { action: e.action, memory: e.memory }));
     this.lists.onChange((list) => {
@@ -277,23 +278,119 @@ export class App {
     return report;
   }
 
-  /** The space for an occasion's plan; created the first time planning starts. */
+  // --- plans: the timeline and reminders live in Occasions; the planning work (tasks, notes, lists,
+  // budget) lives in the occasion's space, made the first time there's something to put in it.
+
+  /** The space for an occasion's plan in a given year, made if it doesn't exist yet. */
   occasionSpace(key: string, year: number): Space | undefined {
     const tz = this.settings.get().general.timezone;
-    const occ = this.occasions.upcoming(localDate(new Date(), tz)).find((o) => o.key === key);
+    const occ = this.occasions.describe(key, localDate(new Date(), tz));
     if (!occ) return undefined;
-    const date = `${year}-${String(occ.date.m).padStart(2, "0")}-${String(occ.date.d).padStart(2, "0")}`;
+    const date = `${year}-${String(occ.m).padStart(2, "0")}-${String(occ.d).padStart(2, "0")}`;
     return this.spaces.forOccasion(key, year, occ.name, date);
   }
+  /** The occasion's space for a year if it already has one (never makes one). */
+  planSpace(key: string, year: number): Space | undefined {
+    return this.spaces.byOccasion().get(`${key}:${year}`);
+  }
 
-  /** Records progress on an occasion's plan; starting to plan gives it a space. */
-  updatePlan(key: string, year: number, patch: Parameters<Occasions["updatePlan"]>[2]): Space | undefined {
+  /** Records a plan's status; planning or ready gives it a space. */
+  updatePlan(key: string, year: number, patch: { status?: string }): Space | undefined {
     this.occasions.updatePlan(key, year, patch);
     const status = this.occasions.getPlan(key, year).status;
-    const space = status === "planning" || status === "ready" ? this.occasionSpace(key, year) : undefined;
+    const space = status === "planning" || status === "ready" ? this.occasionSpace(key, year) : this.planSpace(key, year);
     this.events.emit("plans", { key });
     this.wakeScheduler();
     return space;
+  }
+
+  /** Start planning (or add the first task, note or list): a not-started plan becomes "planning" and gets its space. */
+  startPlan(key: string, year: number): Space | undefined {
+    const status = this.occasions.getPlan(key, year).status;
+    return this.updatePlan(key, year, status === "not_started" || status === "skipped" ? { status: "planning" } : {});
+  }
+
+  /** The space's "To do" list, made when asked for. */
+  todoList(space: Space, create = true): string | undefined {
+    const l = this.lists.all({ spaceId: space.id }).find((x) => x.title.toLowerCase() === "to do");
+    if (l || !create) return l?.key;
+    return this.lists.create(space.id, space.slug, "To do").key;
+  }
+
+  /**
+   * When an occasion's space for this year has no tasks yet, the most recent earlier year's "To do"
+   * list that had any, so the plan can offer to copy it (unchecked).
+   */
+  lastYearTodo(key: string, year: number): { year: number; count: number } | undefined {
+    const cur = this.planSpace(key, year);
+    if (!cur) return undefined;
+    const curList = this.todoList(cur, false);
+    if (curList && this.lists.items(curList, true).length) return undefined;
+    for (const sp of this.spaces.forOccasionKey(key)) {
+      if ((sp.occasionYear ?? year) >= year) continue;
+      const k = this.todoList(sp, false);
+      const n = k ? this.lists.items(k, true).length : 0;
+      if (n) return { year: sp.occasionYear!, count: n };
+    }
+    return undefined;
+  }
+  /** Copies the most recent earlier year's "To do" list into this year's space, everything unchecked. */
+  copyLastYearTodo(key: string, year: number): string[] {
+    const offer = this.lastYearTodo(key, year);
+    if (!offer) return [];
+    const from = this.spaces.byOccasion().get(`${key}:${offer.year}`)!;
+    const texts = this.lists.items(this.todoList(from, false)!, true).map((i) => i.text as string);
+    return this.lists.add(this.todoList(this.planSpace(key, year)!)!, texts, "last year");
+  }
+
+  /** Removes an occasion you added; its spaces are archived (still searchable and restorable), not deleted. */
+  removeOccasion(key: string): void {
+    for (const sp of this.spaces.forOccasionKey(key)) if (!sp.archived) this.spaces.setArchived(sp.id, true);
+    this.occasions.removeOccasion(key);
+    this.events.emit("plans", { key });
+    this.wakeScheduler();
+  }
+
+  /** What the assistant sees about an occasion's space in its prompt. */
+  planPromptExtra(o: Occasion): string {
+    const sp = this.planSpace(o.key, o.date.y);
+    if (!sp) return "";
+    const k = this.todoList(sp, false);
+    const open = k ? this.lists.items(k).map((i) => i.text as string) : [];
+    return `; space "${sp.slug}"${sp.budget ? `, budget ${sp.budget}` : ""}${open.length ? `, to do: ${open.slice(0, 6).join(", ")}${open.length > 6 ? "…" : ""}` : ""}`;
+  }
+
+  /**
+   * One time only: plans used to keep their own checklist, notes and budget. Each plan that had any
+   * gets them moved into its occasion's space: the checklist becomes a "To do" list (done items stay
+   * checked), the notes a "Plan notes" note, and the budget the space's budget. The old columns are
+   * left untouched as a safety copy.
+   */
+  movePlansToSpaces(): number {
+    if (this.db.getKv("plansMovedToSpaces", false)) return 0;
+    const today = localDate(new Date(), this.settings.get().general.timezone);
+    let moved = 0;
+    this.db.tx(() => {
+      for (const p of this.occasions.legacyPlans()) {
+        const occ = this.occasions.describe(p.key, today);
+        const name = occ?.name ?? p.key.split(":").pop()!.replace(/[-_]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+        const date = occ ? `${p.year}-${String(occ.m).padStart(2, "0")}-${String(occ.d).padStart(2, "0")}` : "";
+        const space = this.spaces.forOccasion(p.key, p.year, name, date);
+        if (p.checklist.length) {
+          const list = this.todoList(space)!;
+          this.lists.add(list, p.checklist.map((c) => c.text), "plan");
+          const done = p.checklist.filter((c) => c.done).map((c) => c.text);
+          if (done.length) this.lists.check(list, done);
+        }
+        if (p.notes.trim()) {
+          this.memory.save({ content: `Plan notes: ${p.notes.trim()}`, subject: `${space.name} ${p.year}`, kind: "plan", importance: 0.6, source: "plan", spaceId: space.id });
+        }
+        if (p.budget.trim() && !space.budget) this.spaces.update(space.id, { budget: p.budget.trim() });
+        moved++;
+      }
+      this.db.setKv("plansMovedToSpaces", true);
+    });
+    return moved;
   }
 
   /** Lists grouped with their spaces, for the Lists tab and the assistant. */

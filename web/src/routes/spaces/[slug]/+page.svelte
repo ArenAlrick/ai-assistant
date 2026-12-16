@@ -83,6 +83,7 @@
 			<div class="title">
 				<h1 class="row"><span class="dot"></span>{space.name}
 					{#if space.date}<span class="chip warm when">{spaceWhen(space.date)}</span>{/if}
+					{#if space.budget}<span class="chip when" title="Budget">Budget {space.budget}</span>{/if}
 					{#if space.archived}<span class="chip">Archived</span>{/if}
 				</h1>
 				{#if space.description}<p class="muted desc">{space.description}</p>{/if}

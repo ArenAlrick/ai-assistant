@@ -267,6 +267,11 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE occasions ADD COLUMN once_year INTEGER;
   `,
+  // 8: Planning work moves into spaces: a space can have a budget. (Plans' old checklist, notes and
+  // budget columns stay as they were; App.movePlansToSpaces copies them into the occasion's space once.)
+  `
+  ALTER TABLE spaces ADD COLUMN budget TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export type Row = Record<string, any>;

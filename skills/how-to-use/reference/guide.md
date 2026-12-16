@@ -15,10 +15,13 @@ Tabs on the left; on the right: the bell (reminders waiting for an answer), the 
 Dashboard: reminders, the grocery list, this week's meals, the next occasions with countdowns.
 
 ## Plans
-One card per birthday, anniversary and holiday with days left, plan status, notes and a
-checklist. Click a card to edit it, or ask in chat ("let's plan Sweetest Day"). **Plan in chat**
-gives the occasion its own space (see Spaces) and opens that space's chat; **Open space** goes
-there later.
+Every birthday, anniversary, holiday and plan you added, soonest first, with days left and the
+plan status. A plan is the date, the countdown, the status and the reminders. The planning work
+(a To do list, other lists, notes and a budget) lives in the occasion's own space (see Spaces),
+made the first time you press **Start planning**, add a task, or plan in chat. The open plan shows
+that space's lists, notes and budget so you can edit them right there; **Chat about this** opens
+the space's chat. Next year's plan offers to copy last year's To do list. Removing a plan you
+added archives its space.
 
 ## Meals
 The week's dinners, Sunday to Saturday: adults in one column, kids in the other, and shared

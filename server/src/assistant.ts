@@ -124,7 +124,7 @@ export class Assistant {
       people || "(none saved yet: ask about family when it comes up)",
       ``,
       `## Upcoming occasions (next 90 days)`,
-      a.occasions.summaryForPrompt(today) || "(none)",
+      a.occasions.summaryForPrompt(today, 90, (o) => a.planPromptExtra(o)) || "(none)",
       ``,
       `## Your open reminders (resolve them with resolve_reminder once answered)`,
       nudges || "(none)",

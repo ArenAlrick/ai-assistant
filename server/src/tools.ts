@@ -166,13 +166,13 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
   {
     def: {
       name: "update_occasion_plan",
-      description: "Record progress on a birthday, anniversary or holiday plan. Use the occasion key from the upcoming list (e.g. 'holiday:christmas'). Mark status 'ready' when everything is arranged; that stops reminders.",
+      description: "Work on a birthday, anniversary, holiday or other plan. Use the occasion key from the upcoming list (e.g. 'holiday:christmas'). The plan's tasks, notes and budget live in the occasion's space (made the first time): tasks go on its \"To do\" list, notes are saved in the space. Mark status 'ready' when everything is arranged; that stops reminders.",
       parameters: { type: "object", properties: {
         occasion_key: str("e.g. 'birthday:sam', 'holiday:sweetest_day'"),
         status: { type: "string", enum: ["not_started", "planning", "ready", "skipped"] },
-        notes: str("Full plan notes (replaces previous notes): ideas chosen, bookings, gifts"),
-        add_tasks: arr("Checklist items to add, e.g. 'Book sitter'"),
-        complete_tasks: arr("Checklist items now done"),
+        note: str("Something to remember for this plan: an idea chosen, a booking, a gift. Saved as a note in the plan's space."),
+        add_tasks: arr("Tasks to add to the plan's To do list, e.g. 'Book sitter'"),
+        complete_tasks: arr("Tasks now done"),
         budget: str("e.g. '$150'"),
       }, required: ["occasion_key"] },
     },
@@ -180,16 +180,31 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
       const today = localDate(new Date(), ctx.app.settings.get().general.timezone);
       const occ = ctx.app.occasions.upcoming(today).find((o) => o.key === a.occasion_key);
       if (!occ) return `Unknown occasion ${a.occasion_key}. Known: ${ctx.app.occasions.upcoming(today).map((o) => o.key).join(", ")}`;
-      const checklist = [...occ.plan.checklist];
-      for (const t of a.add_tasks ?? []) if (!checklist.some((c) => c.text === t)) checklist.push({ text: t, done: false });
-      for (const t of a.complete_tasks ?? []) for (const c of checklist) if (c.text.toLowerCase() === String(t).toLowerCase()) c.done = true;
-      const space = ctx.app.updatePlan(occ.key, occ.date.y, {
-        ...(a.status ? { status: a.status } : occ.plan.status === "not_started" ? { status: "planning" } : {}),
-        ...(a.notes != null ? { notes: a.notes } : {}),
-        ...(a.budget != null ? { budget: a.budget } : {}),
-        checklist,
-      });
-      return `Updated plan for ${occ.name} ${occ.date.y}.${space ? ` Its space is "${space.name}" (slug "${space.slug}"); put its shopping and to-dos on lists there.` : ""}`;
+      const year = occ.date.y;
+      const hasWork = (a.add_tasks ?? []).length || (a.complete_tasks ?? []).length || a.note || a.budget != null;
+      let space = a.status ? ctx.app.updatePlan(occ.key, year, { status: a.status }) : ctx.app.planSpace(occ.key, year);
+      if (hasWork && !space) space = ctx.app.startPlan(occ.key, year);
+      if (!space) return `Updated plan for ${occ.name} ${year}.`;
+      const done: string[] = [];
+      if ((a.add_tasks ?? []).length) {
+        const added = ctx.app.lists.add(ctx.app.todoList(space)!, a.add_tasks.map(String), "chat");
+        if (added.length) done.push(`added ${added.length} task${added.length === 1 ? "" : "s"}`);
+      }
+      if ((a.complete_tasks ?? []).length) {
+        const k = ctx.app.todoList(space, false);
+        const checked = k ? ctx.app.lists.check(k, a.complete_tasks.map(String)) : [];
+        if (checked.length) done.push(`checked off ${checked.join(", ")}`);
+      }
+      if (a.note) {
+        ctx.app.memory.save({ content: String(a.note), subject: space.name, kind: "plan", source: "chat", spaceId: space.id }, ctx.conversationId);
+        done.push("saved the note");
+      }
+      if (a.budget != null) {
+        ctx.app.spaces.update(space.id, { budget: String(a.budget) });
+        done.push(`set the budget to ${a.budget}`);
+      }
+      ctx.app.events.emit("plans", { key: occ.key });
+      return `Updated plan for ${occ.name} ${year}${done.length ? `: ${done.join("; ")}` : ""}. Its space is "${space.name}" (slug "${space.slug}"); its tasks are on the "To do" list there, and other lists (shopping, guests) can go there too.`;
     },
   },
   {

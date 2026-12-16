@@ -9,12 +9,12 @@ export const HOME_ID = 1;
 export const SPACE_COLORS = ["#d7b14d", "#af4931", "#6ba1a7", "#405542", "#acaa60", "#4c2d2a", "#8a6fb0", "#c9772f"];
 
 export type Space = {
-  id: number; slug: string; name: string; color: string; date: string | null; description: string;
+  id: number; slug: string; name: string; color: string; date: string | null; description: string; budget: string;
   occasionKey: string | null; occasionYear: number | null; archived: boolean; archivedAt: string | null; createdAt: string;
 };
 
 const toSpace = (r: Row): Space => ({
-  id: r.id, slug: r.slug, name: r.name, color: r.color, date: r.date ?? null, description: r.description,
+  id: r.id, slug: r.slug, name: r.name, color: r.color, date: r.date ?? null, description: r.description, budget: r.budget ?? "",
   occasionKey: r.occasion_key ?? null, occasionYear: r.occasion_year ?? null, archived: !!r.archived,
   archivedAt: r.archived_at ?? null, createdAt: r.created_at,
 });
@@ -54,7 +54,7 @@ export class Spaces {
       ?? all.find((s) => !s.archived && (s.name.toLowerCase().includes(q) || q.includes(s.name.toLowerCase())));
   }
 
-  create(input: { name: string; color?: string; date?: string | null; description?: string; occasionKey?: string; occasionYear?: number }): Space {
+  create(input: { name: string; color?: string; date?: string | null; description?: string; budget?: string; occasionKey?: string; occasionYear?: number }): Space {
     const name = input.name.trim();
     if (!name) throw new Error("A space needs a name.");
     if (input.date && !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("date must be YYYY-MM-DD");
@@ -63,21 +63,22 @@ export class Spaces {
     const color = input.color && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color
       : SPACE_COLORS[(this.db.get("SELECT COUNT(*) n FROM spaces")!.n as number) % SPACE_COLORS.length];
     const id = this.db.run(
-      "INSERT INTO spaces(slug, name, color, date, description, occasion_key, occasion_year, created_at) VALUES(?,?,?,?,?,?,?,?)",
-      slug, name, color, input.date || null, (input.description ?? "").trim(), input.occasionKey ?? null, input.occasionYear ?? null, nowIso(),
+      "INSERT INTO spaces(slug, name, color, date, description, budget, occasion_key, occasion_year, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+      slug, name, color, input.date || null, (input.description ?? "").trim(), String(input.budget ?? "").trim(), input.occasionKey ?? null, input.occasionYear ?? null, nowIso(),
     ).lastId;
     this.changed();
     return this.get(id)!;
   }
 
-  update(id: number, patch: { name?: string; color?: string; date?: string | null; description?: string }): Space {
+  update(id: number, patch: { name?: string; color?: string; date?: string | null; description?: string; budget?: string }): Space {
     const cur = this.get(id);
     if (!cur) throw new Error("No such space.");
     if (patch.date && !/^\d{4}-\d{2}-\d{2}$/.test(patch.date)) throw new Error("date must be YYYY-MM-DD");
     if (patch.color && !/^#[0-9a-f]{6}$/i.test(patch.color)) throw new Error("color must look like #aabbcc");
     const name = patch.name?.trim() || cur.name;
-    this.db.run("UPDATE spaces SET name=?, color=?, date=?, description=? WHERE id=?",
-      name, patch.color ?? cur.color, patch.date === undefined ? cur.date : patch.date || null, patch.description ?? cur.description, id);
+    this.db.run("UPDATE spaces SET name=?, color=?, date=?, description=?, budget=? WHERE id=?",
+      name, patch.color ?? cur.color, patch.date === undefined ? cur.date : patch.date || null, patch.description ?? cur.description,
+      patch.budget === undefined ? cur.budget : String(patch.budget).trim(), id);
     this.changed();
     return this.get(id)!;
   }
@@ -111,6 +112,10 @@ export class Spaces {
       return this.get(same.id as number)!;
     }
     return this.create({ name, date, occasionKey: key, occasionYear: year, description: `Planning ${name}.` });
+  }
+  /** Every space made for an occasion, any year, newest year first. */
+  forOccasionKey(key: string): Space[] {
+    return this.db.all("SELECT * FROM spaces WHERE occasion_key=? ORDER BY occasion_year DESC", key).map(toSpace);
   }
   byOccasion(): Map<string, Space> {
     return new Map(this.db.all("SELECT * FROM spaces WHERE occasion_key IS NOT NULL").map((r) => [`${r.occasion_key}:${r.occasion_year}`, toSpace(r)]));

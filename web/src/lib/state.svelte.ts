@@ -3,7 +3,7 @@ import { api, ApiError, subscribe, whenSignInNeeded } from './api.ts';
 
 export type Nudge = { id: number; key: string; kind: string; ref: string | null; title: string; body: string; priority: number; dueAt: string; status: string };
 export type Field = { path: string; label: string; type: string; help?: string; options?: { value: string; label: string }[]; min?: number; max?: number };
-export type Space = { id: number; slug: string; name: string; color: string; date: string | null; description: string; occasionKey: string | null; archived: boolean };
+export type Space = { id: number; slug: string; name: string; color: string; date: string | null; description: string; budget: string; occasionKey: string | null; archived: boolean };
 export type ListInfo = { id: number; key: string; title: string; spaceId: number; sync: boolean; open: number; total: number };
 export type Item = { id: number; text: string; done: number; added_by?: string };
 export type Section = { id: string; title: string; description: string; fields: Field[] };
