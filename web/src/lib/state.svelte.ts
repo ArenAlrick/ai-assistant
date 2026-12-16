@@ -1,5 +1,5 @@
 // App-wide reactive state, kept fresh by server events.
-import { api, subscribe } from './api.ts';
+import { api, ApiError, subscribe, whenSignInNeeded } from './api.ts';
 
 export type Nudge = { id: number; key: string; kind: string; ref: string | null; title: string; body: string; priority: number; dueAt: string; status: string };
 export type Field = { path: string; label: string; type: string; help?: string; options?: { value: string; label: string }[]; min?: number; max?: number };
@@ -17,6 +17,8 @@ export const app = $state({
 	grocery: [] as { id: number; text: string; done: number }[],
 	usage: null as null | { costUsd: number; capUsd: number; percent: number; calls: number },
 	connectors: [] as { id: string; name: string; connected: boolean }[],
+	/** Bumped when a browser sign-in (Google) comes back, so an open Connect wizard can move on. */
+	connectorReturn: { id: '', n: 0 },
 	toasts: [] as { id: number; text: string; undo?: () => void }[],
 	isAppWindow: false,
 	grocerySync: null as null | { ok: boolean; at: string; error?: string },
@@ -25,10 +27,26 @@ export const app = $state({
 	mealsVersion: 0,
 	spaces: [] as Space[],
 	listsVersion: 0,
+	/** True on the iPhone (reached through Tailscale); false on this computer. */
+	remote: false,
+	/** The phone needs its PIN before anything else loads. */
+	needsPin: false,
+	/** Signed-in phones changed (sign-ins, sign-outs, notifications turned on). */
+	phonesVersion: 0,
 	agentsVersion: 0,
 	/** Coding jobs waiting on you (a question, or approval to push or open a pull request). */
 	agentsNeedYou: 0
 });
+
+/** True when running as the Home Screen app (not a Safari tab). */
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+
+/** The number on the Home Screen icon follows the reminders waiting. */
+export function updateBadge() {
+	const n = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+	if (!n.setAppBadge) return;
+	(app.nudges.length ? n.setAppBadge(app.nudges.length) : n.clearAppBadge!()).catch(() => {});
+}
 
 const NEEDS_YOU = ['waiting', 'ready', 'pushed'];
 let agentsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -93,26 +111,44 @@ export async function refreshNudges() {
 	app.nudges = (await api.get('/api/nudges')).active;
 }
 
+let stopEvents: (() => void) | null = null;
+let colorListener = false;
+
 export async function boot() {
 	const params = new URLSearchParams(location.search);
 	if (params.get('app') === '1') sessionStorage.setItem('appWindow', '1');
 	app.isAppWindow = sessionStorage.getItem('appWindow') === '1' || matchMedia('(display-mode: standalone)').matches;
+	whenSignInNeeded(() => {
+		app.needsPin = true;
+		app.ready = false;
+		stopEvents?.();
+		stopEvents = null;
+	});
 	try {
 		const b = await api.get('/api/bootstrap');
-		Object.assign(app, { settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, spaces: b.spaces ?? [], ready: true });
+		Object.assign(app, { remote: !!b.remote, needsPin: false, settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, spaces: b.spaces ?? [], ready: true });
 		applyAppearance();
-	} catch {
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 401) return; // the PIN screen shows; it calls boot() again
 		app.offline = true;
 		setTimeout(boot, 3000);
 		return;
 	}
-	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
+	app.offline = false;
+	updateBadge();
+	if (!colorListener) {
+		colorListener = true;
+		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
+	}
 	refreshAgents();
-	subscribe({
+	stopEvents?.();
+	stopEvents = subscribe({
 		nudge: (n: Nudge) => {
 			if (!app.nudges.some((x) => x.id === n.id)) app.nudges = [n, ...app.nudges];
+			updateBadge();
 		},
-		nudges: () => refreshNudges(),
+		nudges: () => refreshNudges().then(updateBadge),
+		phones: () => app.phonesVersion++,
 		list: (d: { list: string; items: any[]; sync?: any }) => {
 			if (d.list === 'grocery') app.grocery = d.items;
 			app.listsVersion++;
@@ -130,6 +166,7 @@ export async function boot() {
 		agents: () => refreshAgents(),
 		'agents-log': () => app.agentsVersion++,
 		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors),
+		'connector-return': (d: { id: string }) => (app.connectorReturn = { id: d.id, n: app.connectorReturn.n + 1 }),
 		attention: () => {
 			if (app.isAppWindow) callAttention();
 		}

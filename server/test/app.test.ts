@@ -79,8 +79,9 @@ test("writes need the X-Assistant header and a local Host", async () => {
     http.get({ host: "127.0.0.1", port: PORT, path: "/api/health", headers: { Host: "evil.example:8765" } }, (r) => { r.resume(); resolve(r.statusCode!); });
   });
   assert.equal(status2, 421);
+  // Through a proxy but not to the private Tailscale name: refused (see iphone.test.ts for the phone).
   const res3 = await fetch(base + "/api/health", { headers: { "X-Forwarded-For": "100.64.0.2" } });
-  assert.equal(res3.status, 403);
+  assert.equal(res3.status, 421);
 });
 
 test("chat without a key explains how to connect", async () => {
@@ -100,7 +101,8 @@ test("OpenRouter connector validates and stores the key, fixing an unknown model
   const list = (await api("/api/connectors")).body;
   assert.equal(list.find((c: any) => c.id === "openrouter").status.connected, true);
   assert.equal(list.find((c: any) => c.id === "skylight").available, true);
-  assert.equal(list.find((c: any) => c.id === "google").available, false);
+  assert.equal(list.find((c: any) => c.id === "google").available, true);
+  assert.equal(list.find((c: any) => c.id === "google").status.connected, false);
 });
 
 test("chat runs tools: saves a memory and adds groceries", async () => {
@@ -205,9 +207,9 @@ test("duplicate memories are merged", () => {
   assert.equal(b.action, "updated");
 });
 
-test("daily upkeep makes a backup", async () => {
+test("back up now makes a backup", async () => {
   const r = await api("/api/backups/run", { method: "POST" });
-  assert.ok(r.body.backup?.file, JSON.stringify(r.body));
+  assert.ok(r.body.local?.file, JSON.stringify(r.body));
   assert.equal(readdirSync(join(dir, "backups")).filter((f) => f.endsWith(".db")).length, 1);
 });
 
@@ -234,6 +236,36 @@ test("launching again with the desktop window open doesn't open a second one", a
   tab.abort();
   for (let i = 0; i < 20 && (await health()) > 0; i++) await new Promise((r) => setTimeout(r, 25));
   assert.equal(await health(), 0);
+});
+
+test("calendar events merge Google and Skylight, and one failing still shows the other", async () => {
+  const g = app.google as any, s = app.skylight as any;
+  const saved = { gc: g.config, ge: g.events, sc: s.config, se: s.events };
+  try {
+    let r = await api("/api/calendar/events?from=2027-01-04&to=2027-01-18");
+    assert.deepEqual(r.body, { sources: { google: { connected: false }, skylight: { connected: false } }, events: [] });
+
+    g.config = () => ({ account: "pat@example.com" });
+    g.events = async () => [{ id: "g1", title: "Swim", start: "2027-01-05T17:00:00Z", end: null, allDay: false, location: null, who: [], source: "google", color: "#039be5" }];
+    s.config = () => ({ frameId: "f" });
+    s.events = async () => [
+      { id: "s1", title: "Swim", start: "2027-01-05T17:00:00Z", end: null, allDay: false, location: "Pool", who: ["Sam"], source: "skylight" },
+      { id: "s2", title: "Library", start: "2027-01-06T15:00:00Z", end: null, allDay: false, location: null, who: [], source: "skylight" },
+    ];
+    r = await api("/api/calendar/events?from=2027-01-04&to=2027-01-18");
+    assert.deepEqual(r.body.events.map((e: any) => [e.title, e.sources.join("+")]), [["Swim", "google+skylight"], ["Library", "skylight"]]);
+
+    g.events = async () => { throw new Error("boom"); };
+    r = await api("/api/calendar/events?from=2027-01-04&to=2027-01-18");
+    assert.equal(r.body.sources.google.connected, true);
+    assert.ok(r.body.sources.google.error);
+    assert.equal(r.body.events.length, 2);
+
+    assert.equal((await api("/api/calendar/events?from=jan&to=feb")).status, 400);
+  } finally {
+    Object.assign(g, { config: saved.gc, events: saved.ge });
+    Object.assign(s, { config: saved.sc, events: saved.se });
+  }
 });
 
 test("the coding team's API and the GitHub connector are there", async () => {

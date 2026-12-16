@@ -6,7 +6,8 @@ import { nowIso } from "./db.ts";
 import type { Lists } from "./lists.ts";
 import type { Occasions } from "./occasions.ts";
 import type { SettingsStore } from "./settings.ts";
-import { addDays, formatDay, inQuietHours, localDate, quietEndsAt, weekday, ymdStr, zonedToUtc, type Ymd } from "./time.ts";
+import type { CalendarEvent } from "./skylight.ts";
+import { addDays, diffDays, formatDay, parseYmd, inQuietHours, localDate, quietEndsAt, weekday, ymdStr, zonedToUtc, type Ymd } from "./time.ts";
 
 const DAY_INDEX: Record<string, number> = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 };
 
@@ -36,6 +37,11 @@ export class Reminders {
 
   onDeliver(fn: (n: Nudge) => void): void {
     this.listeners.push(fn);
+  }
+
+  /** A one-off alert (for example a failed backup). Delivered like any nudge, after quiet hours. */
+  alert(a: { key: string; kind: string; title: string; body: string; priority?: number }, now: Date = new Date()): boolean {
+    return this.insert({ ...a, priority: a.priority ?? 3, due: now });
   }
 
   private insert(d: Draft): boolean {
@@ -77,11 +83,11 @@ export class Reminders {
         });
       }
       if (wd === DAY_INDEX[s.meals.planDay]) {
-        const weekStart = addDays(day, (7 - wd) % 7 || 7); // the next Sunday
+        const weekStart = addDays(day, (7 - wd) % 7); // the first Sunday on or after the planning day
         created += +this.insert({
           key: `meal_plan:${ymdStr(weekStart)}`, kind: "meal_plan", ref: ymdStr(weekStart),
-          title: "Plan next week's meals?",
-          body: `Want me to draft dinners for the week of ${formatDay(weekStart)}, one menu for the adults and one for the kids?`,
+          title: wd === 0 ? "Plan this week's dinners?" : "Plan next week's dinners?",
+          body: `Want me to draft dinners for the week of ${formatDay(weekStart)}, one menu for the adults and one for the kids? Open the Meals tab to plan, swap and approve.`,
           priority: 3, due: zonedToUtc(day, s.meals.planTime, tz), expires: zonedToUtc(addDays(day, 2), "00:00", tz),
         });
       }
@@ -126,6 +132,93 @@ export class Reminders {
       }
     }
     return created;
+  }
+
+  /**
+   * Reminders from calendar events (Google), given the events from today through the furthest
+   * planning lead. Safe to run again with fresh events: a reminder whose event changed gets the new
+   * wording, and pending ones whose event is gone (or whose kind was turned off) are skipped.
+   * Returns how many reminders were created.
+   */
+  planCalendar(events: CalendarEvent[], now: Date = new Date()): number {
+    const s = this.settings.get();
+    const tz = s.general.timezone;
+    const c = s.calendarReminders;
+    const today = localDate(now, tz);
+    const tomorrow = addDays(today, 1);
+    const wanted = new Set<string>();
+    let created = 0;
+    const put = (d: Draft) => {
+      wanted.add(d.key);
+      created += +this.upsert(d);
+    };
+    const dayOf = (e: CalendarEvent) => (e.allDay ? parseYmd(e.start.slice(0, 10)) : localDate(new Date(e.start), tz));
+    const clock = (e: CalendarEvent) => new Date(e.start).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
+    const line = (e: CalendarEvent) => `${e.allDay ? "All day" : clock(e)}: ${e.title}${e.location ? ` (${e.location})` : ""}`;
+
+    if (c.tomorrow) {
+      // An all-day event that started earlier but runs through tomorrow counts too.
+      const tmrw = events.filter((e) => {
+        const first = dayOf(e);
+        if (e.allDay && e.end) return diffDays(tomorrow, first) >= 0 && diffDays(parseYmd(e.end.slice(0, 10)), tomorrow) > 0;
+        return diffDays(first, tomorrow) === 0;
+      });
+      if (tmrw.length) put({
+        key: `gcal_tomorrow:${ymdStr(tomorrow)}`, kind: "calendar", ref: ymdStr(tomorrow),
+        title: tmrw.length === 1 ? `Tomorrow: ${tmrw[0].title}` : `Tomorrow: ${tmrw.length} things on the calendar`,
+        body: tmrw.map(line).join("\n"),
+        priority: 4, due: zonedToUtc(today, c.tomorrowTime, tz), expires: zonedToUtc(tomorrow, "00:00", tz),
+      });
+    }
+
+    if (c.beforeEach) {
+      for (const e of events) {
+        if (e.allDay) continue;
+        const start = new Date(e.start);
+        if (start <= now) continue;
+        const due = new Date(start.getTime() - c.beforeMinutes * 60_000);
+        put({
+          key: `gcal_event:${e.calendarId ?? ""}:${e.id}:${e.start}`, kind: "calendar", ref: e.id,
+          title: `${e.title} at ${clock(e)}`, body: e.location ? `At ${e.location}.` : `Coming up at ${clock(e)}.`,
+          priority: 2, due: due < now ? now : due, expires: start,
+        });
+      }
+    }
+
+    if (c.prep && c.prepWords.length) {
+      const words = new RegExp(`\\b(${c.prepWords.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "i");
+      const leads = [...c.prepDays].sort((a, b) => b - a);
+      for (const e of events) {
+        if (!words.test(e.title)) continue;
+        const day = dayOf(e);
+        const daysLeft = diffDays(day, today);
+        if (daysLeft <= 0) continue;
+        const lead = [...leads].reverse().find((l) => l >= daysLeft); // the smallest lead that has started
+        if (lead == null) continue;
+        const atTime = zonedToUtc(addDays(day, -lead), s.occasions.reminderTime, tz);
+        const when = daysLeft === 1 ? "tomorrow" : `in ${daysLeft} days`;
+        put({
+          key: `gcal_prep:${e.calendarId ?? ""}:${e.id}:${ymdStr(day)}:${lead}`, kind: "event_prep", ref: e.id,
+          title: `${e.title} is ${when}`,
+          body: `${formatDay(day)}${e.allDay ? "" : ` at ${clock(e)}`}${e.location ? `, ${e.location}` : ""}. Want help getting ready? I can make a to-do list for it.`,
+          priority: Math.min(9, Math.floor(daysLeft / 7) + 2), due: atTime < now ? now : atTime,
+        });
+      }
+    }
+
+    // Pending calendar reminders that no longer match an event (moved, deleted, turned off, or an
+    // earlier planning lead once a later one starts).
+    for (const r of this.db.all("SELECT id, key FROM nudges WHERE status='pending' AND (key LIKE 'gcal_tomorrow:%' OR key LIKE 'gcal_event:%' OR key LIKE 'gcal_prep:%')")) {
+      if (!wanted.has(r.key)) this.db.run("UPDATE nudges SET status='skipped', resolved_at=? WHERE id=?", nowIso(now), r.id);
+    }
+    return created;
+  }
+
+  /** Inserts a reminder, or refreshes the wording of one that's still pending. True if it's new. */
+  private upsert(d: Draft): boolean {
+    if (this.insert(d)) return true;
+    this.db.run("UPDATE nudges SET title=?, body=? WHERE key=? AND status='pending'", d.title, d.body, d.key);
+    return false;
   }
 
   private deliveredToday(now: Date): number {

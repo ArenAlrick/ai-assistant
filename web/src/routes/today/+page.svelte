@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import NudgeCard from '#lib/components/NudgeCard.svelte';
@@ -7,6 +8,7 @@
 	let occasions = $state<any[]>([]);
 	let meals = $state<any[]>([]);
 	let upcoming = $state<any[]>([]);
+	let fresh = $state(false);
 
 	async function load() {
 		[occasions, meals, upcoming] = await Promise.all([
@@ -16,6 +18,21 @@
 		]);
 	}
 	onMount(load);
+	// Backups are managed on the computer, so the phone doesn't ask.
+	onMount(async () => {
+		if (!app.remote) fresh = (await api.get('/api/backups')).freshInstall;
+	});
+
+	// Tapping a reminder's notification opens Today at that reminder.
+	const focusId = $derived(Number(page.url.searchParams.get('nudge')) || null);
+	$effect(() => {
+		if (!focusId) return;
+		tick().then(() => document.getElementById(`nudge-${focusId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+	});
+	async function dismissFresh() {
+		fresh = false;
+		await api.post('/api/backups/fresh/dismiss');
+	}
 	$effect(() => {
 		app.plansVersion;
 		app.mealsVersion;
@@ -31,10 +48,21 @@
 <div class="page stack">
 	<h1>Today</h1>
 
+	{#if fresh}
+		<section class="card fresh">
+			<h2>Moving from another computer?</h2>
+			<p>If you have a backup of the assistant, on a NAS, another computer or a drive, restore it to bring back memories, lists, plans and settings.</p>
+			<div class="row">
+				<a class="btn primary" href="/settings?section=backups">Restore from a backup</a>
+				<button class="ghost" onclick={dismissFresh}>No, start fresh</button>
+			</div>
+		</section>
+	{/if}
+
 	<section class="stack">
 		<h2>Waiting for you</h2>
 		{#each app.nudges as n (n.id)}
-			<NudgeCard nudge={n} />
+			<div id="nudge-{n.id}" class:focus={n.id === focusId}><NudgeCard nudge={n} /></div>
 		{:else}
 			<p class="muted">Nothing waiting. Next up: {upcoming[0] ? `${upcoming[0].title} (${new Date(upcoming[0].dueAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })})` : 'nothing scheduled'}.</p>
 		{/each}
@@ -62,7 +90,7 @@
 			<div class="row head"><h2>This week's dinners</h2><a href="/meals">Meals</a></div>
 			{#each thisWeek as p}
 				<h3 class="small">{p.audience === 'kids' ? 'Kids' : 'Adults'}</h3>
-				{#each p.days as d}<div class="small">{new Date(d.date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}: {d.meal}{d.isNew ? ' ✨' : ''}</div>{/each}
+				{#each p.days as d}<div class="small">{new Date(d.date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' })}: {d.skip ? ({ out: 'Eating out', leftovers: 'Leftovers', skip: 'No dinner' } as Record<string, string>)[d.skip] : d.meal}{d.isNew ? ' ✨' : ''}</div>{/each}
 			{:else}
 				<p class="muted small">No plan yet. Ask in Chat: "plan dinners for next week".</p>
 			{/each}
@@ -79,6 +107,9 @@
 </div>
 
 <style>
+	.focus { border-radius: var(--radius); outline: 2px solid var(--accent); outline-offset: 3px; }
+	.fresh { border-left: 4px solid var(--accent); }
+	.fresh h2 { margin-top: 0; }
 	.head { justify-content: space-between; }
 	.head h2 { margin: 0; }
 	.occ { padding: 0.4rem 0; border-bottom: 1px solid var(--border); flex-wrap: nowrap; }

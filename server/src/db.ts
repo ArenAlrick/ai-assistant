@@ -122,7 +122,7 @@ export const MIGRATIONS: string[] = [
   CREATE TABLE nudges (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,                 -- idempotency key, e.g. occasion:birthday:sam:2027:60
-    kind TEXT NOT NULL,                       -- grocery | grocery_list | shopping_check | meal_plan | occasion
+    kind TEXT NOT NULL,                       -- grocery | grocery_list | shopping_check | meal_plan | occasion | calendar | event_prep
     ref TEXT,                                 -- occasion key, week start, ...
     title TEXT NOT NULL,
     body TEXT NOT NULL,
@@ -183,7 +183,49 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE memories ADD COLUMN space_id INTEGER;                -- NULL = about life in general
   CREATE INDEX conversations_space ON conversations(space_id, closed);
   `,
-  // 4: Coding team jobs and their activity log
+  // 4: Weekly meal planning on the Meals tab: one row per week (approval, prep list, what went on the
+  // grocery list), and weekly plans now start on Sunday's planning day.
+  `
+  CREATE TABLE meal_weeks (
+    week_start TEXT PRIMARY KEY,              -- YYYY-MM-DD (Sunday)
+    status TEXT NOT NULL DEFAULT 'draft',     -- draft | approved (approved weeks stay editable)
+    prep TEXT NOT NULL DEFAULT '[]',          -- JSON [string]: prep-day steps
+    grocery_added TEXT NOT NULL DEFAULT '[]', -- JSON [string]: items this week put on the grocery list
+    grocery_declined TEXT NOT NULL DEFAULT '[]', -- JSON [string]: items unticked in the preview
+    grocery_reviewed INTEGER NOT NULL DEFAULT 0,
+    approved_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  INSERT INTO meal_weeks(week_start, status, updated_at)
+    SELECT week_start, CASE WHEN MIN(status) IN ('approved', 'sent') THEN 'approved' ELSE 'draft' END, MAX(updated_at) FROM meal_plans GROUP BY week_start;
+  UPDATE kv SET value = json_set(value, '$.meals.planDay', 'sunday') WHERE key = 'settings' AND json_extract(value, '$.meals.planDay') = 'saturday';
+  -- The grocery-list reminder comes after the 10 AM planning reminder, so the list includes the week's dinners.
+  UPDATE kv SET value = json_set(value, '$.meals.groceryListTime', '11:00') WHERE key = 'settings' AND json_extract(value, '$.meals.groceryListTime') = '09:00';
+  `,
+  // 5: iPhone access: signed-in phones (only a hash of each sign-in token is kept) and their
+  // notification subscriptions, which go away when the phone is signed out.
+  `
+  CREATE TABLE remote_sessions (
+    id INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,          -- sha256 of the cookie's token
+    name TEXT NOT NULL,                       -- "iPhone", "iPad", ...
+    tailscale_user TEXT,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  CREATE TABLE push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES remote_sessions(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_ok_at TEXT,
+    failures INTEGER NOT NULL DEFAULT 0
+  );
+  `,
+  // 6: Coding team jobs and their activity log
   `
   CREATE TABLE agent_jobs (
     id INTEGER PRIMARY KEY,
@@ -227,6 +269,8 @@ export type Row = Record<string, any>;
 
 export class Db {
   readonly raw: DatabaseSync;
+  /** True when this start created the database (a fresh install). */
+  isNew = false;
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -239,6 +283,7 @@ export class Db {
 
   private migrate(): void {
     const version = (this.raw.prepare("PRAGMA user_version").get() as Row).user_version as number;
+    this.isNew = version === 0;
     MIGRATIONS.slice(version).forEach((sql, i) => {
       this.raw.exec("BEGIN");
       try {

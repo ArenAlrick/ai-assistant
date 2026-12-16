@@ -1,7 +1,9 @@
 // Tools the model can call during chat. Each returns a short text result the model reads back.
 import type { App } from "./app.ts";
 import type { ToolDef } from "./llm/openrouter.ts";
+import { googleError } from "./google.ts";
 import { SCHEMA } from "./settings.ts";
+import { plainError, type CalendarEvent } from "./skylight.ts";
 import { localDate } from "./time.ts";
 import { HOME_ID } from "./spaces.ts";
 
@@ -215,51 +217,104 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
   },
   {
     def: {
+      name: "view_meal_plan",
+      description: "Read a week's meal plan as shown on the Meals tab: both menus, skipped nights, the prep list, and whether it's approved.",
+      parameters: { type: "object", properties: { week_start: str("Sunday of the week, YYYY-MM-DD. Leave empty for the week being planned next.") } },
+    },
+    run: (a, ctx) => {
+      const ws = a.week_start || ctx.app.mealTargetWeek();
+      const w = ctx.app.meals.week(ws);
+      if (!w) return `There's no plan for the week of ${ws} yet.`;
+      const line = (d: any) => `${d.date}: ${d.skip ? `(${d.skip})` : d.meal || "(nothing)"}${d.isNew ? " [new food]" : ""}${d.quick ? " [quick]" : ""}${d.notes ? ` (${d.notes})` : ""}`;
+      return [`Week of ${ws}: ${w.status}`, "Adults:", ...(w.adults?.days ?? []).map(line), "Kids:", ...(w.kids?.days ?? []).map(line), w.prep.length ? `Prep: ${w.prep.join("; ")}` : ""].filter(Boolean).join("\n");
+    },
+  },
+  {
+    def: {
       name: "save_meal_plan",
-      description: "Save a weekly meal plan so it shows on the Meals tab. One call per audience.",
+      description: "Save a whole weekly meal plan so it shows on the Meals tab. One call per audience. To change one night of an existing plan, use change_dinner instead.",
       parameters: { type: "object", properties: {
         week_start: str("Sunday of the week, YYYY-MM-DD"),
         audience: { type: "string", enum: ["adults", "kids"] },
-        status: { type: "string", enum: ["draft", "approved"] },
+        status: { type: "string", enum: ["draft", "approved"], description: "Leave out to keep an approved plan approved." },
         days: { type: "array", items: { type: "object", properties: {
           date: str("YYYY-MM-DD"), meal: str("Dinner"), notes: str("Optional"), is_new: { type: "boolean", description: "A new food to try (kids)" },
+          quick: { type: "boolean", description: "A quick dinner for a busy night" },
+          skip: { type: "string", enum: ["out", "leftovers", "skip"], description: "No cooking this night" },
           ingredients: arr("Ingredients to buy"),
         }, required: ["date", "meal"] } },
+        prep: arr("Optional prep-day steps for the week"),
       }, required: ["week_start", "audience", "days"] },
     },
     run: async (a, ctx) => {
-      const plan = ctx.app.meals.save(a.week_start, a.audience, a.days.map((d: any) => ({ date: d.date, meal: d.meal, notes: d.notes, isNew: d.is_new, ingredients: d.ingredients })), a.status ?? "draft");
+      const plan = ctx.app.meals.save(a.week_start, a.audience, a.days.map((d: any) => ({ date: d.date, meal: d.meal, notes: d.notes, isNew: d.is_new, quick: d.quick, skip: d.skip, ingredients: d.ingredients })), a.status);
+      if (Array.isArray(a.prep)) ctx.app.meals.setPrep(plan.weekStart, a.prep);
+      if (a.status === "approved") ctx.app.meals.approve(plan.weekStart);
       ctx.app.events.emit("meals", { weekStart: plan.weekStart });
       let extra = "";
-      if (plan.status === "approved") {
-        try {
-          const r = await ctx.app.sendMealsToSkylight(plan.weekStart);
-          if ("sent" in r) {
-            extra = ` Sent ${r.sent} dinners to Skylight's Meals.`;
-            if (r.recipesAdded?.length) extra += ` Added ${r.recipesAdded.length} new ${r.recipesAdded.length === 1 ? "recipe" : "recipes"} to Skylight: ${r.recipesAdded.join(", ")}.`;
-            if (r.recipeProblem) extra += ` ${r.recipeProblem}`;
-          } else extra = ` Not sent to Skylight: ${r.skipped}`;
-        } catch (e) {
-          extra = ` Couldn't send to Skylight: ${(e as Error).message}`;
-        }
+      if (ctx.app.meals.week(plan.weekStart)?.status === "approved") {
+        const pub = await ctx.app.publishMealWeek(plan.weekStart);
+        const r = pub.skylight;
+        if (r && "sent" in r) {
+          extra = ` Sent ${r.sent} dinners to Skylight's Meals.`;
+          if (r.recipesAdded?.length) extra += ` Added ${r.recipesAdded.length} new ${r.recipesAdded.length === 1 ? "recipe" : "recipes"} to Skylight: ${r.recipesAdded.join(", ")}.`;
+          if (r.recipeProblem) extra += ` ${r.recipeProblem}`;
+        } else if (r && "skipped" in r) extra = ` Not sent to Skylight: ${r.skipped}`;
+        else if (r && "error" in r) extra = ` Couldn't send to Skylight: ${r.error}`;
+        const g = ctx.app.mealGroceryChanges(plan.weekStart);
+        if (g.add.length || g.remove.length) extra += ` Grocery list: ${g.add.length} items to add and ${g.remove.length} to remove; the user can review them on the Meals tab, or you can add them with add_to_list.`;
+        const email = pub.email;
+        if (email && "sent" in email) extra += ` Emailed the plan and grocery list to ${email.to}.`;
+        else if (email && "error" in email) extra += ` The email didn't go out: ${email.error}`;
       }
       return `Saved ${plan.audience} plan for week of ${plan.weekStart} (${plan.status}).${extra}`;
     },
   },
   {
     def: {
+      name: "change_dinner",
+      description: "Change one night of a saved meal plan (works after approval too; approved changes go to Skylight). Actions: set a new dinner, make the kids eat the same as the adults, skip a night (out, leftovers) or unskip it.",
+      parameters: { type: "object", properties: {
+        week_start: str("Sunday of the week, YYYY-MM-DD"),
+        date: str("YYYY-MM-DD"),
+        action: { type: "string", enum: ["set", "same", "skip", "unskip"] },
+        audience: { type: "string", enum: ["adults", "kids", "both"], description: "For set: whose dinner; both = everyone eats it" },
+        meal: str("For set: the dinner"),
+        notes: str("For set: sides or a note"),
+        ingredients: arr("For set: ingredients with amounts (filled in automatically when left out)"),
+        is_new: { type: "boolean", description: "For set, kids: a new food" },
+        skip: { type: "string", enum: ["out", "leftovers", "skip"] },
+      }, required: ["week_start", "date", "action"] },
+    },
+    run: async (a, ctx) => {
+      const r = await ctx.app.changeMealNight(a.week_start, { date: a.date, action: a.action, audience: a.audience, meal: a.meal, notes: a.notes, ingredients: a.ingredients, isNew: a.is_new, skip: a.skip });
+      const sk = r.published?.skylight;
+      const g = r.week.status === "approved" && r.week.groceryReviewed ? ctx.app.mealGroceryChanges(a.week_start) : null;
+      return `Changed ${a.date}.${sk && "sent" in sk ? " Skylight updated." : sk && "error" in sk ? ` Skylight didn't get it: ${sk.error}` : ""}${g && (g.add.length || g.remove.length) ? ` The grocery list has ${g.add.length} items to add and ${g.remove.length} to remove; the Meals tab offers them for review.` : ""}`;
+    },
+  },
+  {
+    def: {
       name: "view_calendar",
-      description: "Read the family's Skylight calendar events between two dates (read-only). Use it to plan around busy nights, or when asked what's coming up.",
+      description: "Read the family's calendar events (Skylight and the chosen Google calendars) between two dates (read-only). Use it to plan around busy nights, or when asked what's coming up.",
       parameters: { type: "object", properties: { from: str("YYYY-MM-DD, first day"), to: str("YYYY-MM-DD, last day (inclusive)") }, required: ["from", "to"] },
     },
     run: async ({ from, to }, ctx) => {
-      if (!ctx.app.skylight.config()) return "Skylight isn't connected, so there's no calendar to read yet.";
+      const app = ctx.app;
+      if (!app.skylight.config() && !app.google.config()) return "No calendar is connected yet (Skylight or Google, in Settings > Connectors).";
       if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return "from and to must be YYYY-MM-DD.";
       const end = new Date(`${to}T12:00:00Z`);
       end.setUTCDate(end.getUTCDate() + 1);
-      const events = await ctx.app.skylight.events(from, end.toISOString().slice(0, 10), ctx.app.settings.get().general.timezone);
-      if (!events.length) return `No Skylight events from ${from} to ${to}.`;
-      return events.slice(0, 60).map((e) => `- ${e.allDay ? e.start.slice(0, 10) + " (all day)" : e.start}: ${e.title}${e.who.length ? ` [${e.who.join(", ")}]` : ""}`).join("\n");
+      const toExcl = end.toISOString().slice(0, 10);
+      const tz = app.settings.get().general.timezone;
+      const events: CalendarEvent[] = [];
+      const problems: string[] = [];
+      if (app.skylight.config()) await app.skylight.events(from, toExcl, tz).then((e) => events.push(...e), (e) => problems.push(`Skylight: ${plainError(e)}`));
+      if (app.google.config()) await app.google.events(from, toExcl, tz).then((e) => events.push(...e), (e) => problems.push(`Google: ${googleError(e)}`));
+      events.sort((a, b) => a.start.localeCompare(b.start));
+      const note = problems.length ? `\n(Couldn't read ${problems.join("; ")})` : "";
+      if (!events.length) return `No events from ${from} to ${to}.${note}`;
+      return events.slice(0, 80).map((e) => `- ${e.allDay ? e.start.slice(0, 10) + " (all day)" : e.start}: ${e.title}${e.who.length ? ` [${e.who.join(", ")}]` : ""} (${e.source === "google" ? e.calendar ?? "Google" : "Skylight"})`).join("\n") + note;
     },
   },
   {

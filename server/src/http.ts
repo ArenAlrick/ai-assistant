@@ -1,18 +1,24 @@
 // HTTP API + static UI on node:http (no framework, so the idle footprint stays small).
 // Security: binds to 127.0.0.1 only; rejects foreign Host headers (DNS rebinding) and requires a
 // custom header on every write (blocks cross-site requests from web pages). Remote access (iPhone)
-// arrives through Tailscale and must carry a PIN session; that connector ships in a later update.
+// arrives through `tailscale serve` on the computer's private *.ts.net address and must carry a PIN
+// sign-in cookie. Phones can't reach Connectors, the PIN, backups or the desktop window controls.
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
 import type { App } from "./app.ts";
+import { mergeEvents } from "./calendar.ts";
+import { googleError } from "./google.ts";
+import { describeShare } from "./netshare.ts";
 import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
 import { focusDesktopWindow, openDesktopWindow } from "./system.ts";
-import { localDate } from "./time.ts";
+import { localDate, ymdStr } from "./time.ts";
+import { clearedCookie, PIN_LENGTH, readCookie, SESSION_COOKIE, sessionCookie, type Device } from "./remote.ts";
 
 type Params = Record<string, string>;
-type Ctx = { req: IncomingMessage; res: ServerResponse; params: Params; query: URLSearchParams; body: any };
+/** `device` is the signed-in phone for remote requests (null on this computer). */
+type Ctx = { req: IncomingMessage; res: ServerResponse; params: Params; query: URLSearchParams; body: any; remote: boolean; device: Device | null };
 type Handler = (c: Ctx) => unknown | Promise<unknown>;
 
 class HttpError extends Error {
@@ -58,7 +64,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   }));
   // ?app=1 marks the desktop app window, which only counts when it's on this computer.
   route("GET", "/api/events", ({ req, res, query }) => (app.events.attach(res, { appWindow: query.get("app") === "1" && !isRemote(req) }), undefined));
-  route("GET", "/api/bootstrap", async () => ({
+  route("GET", "/api/bootstrap", async ({ remote, device }) => ({
+    remote, device,
     settings: app.settings.get(), schema: SCHEMA,
     connectors: (await app.connectors.describe()).map((c) => ({ id: c.id, name: c.name, connected: c.status.connected })),
     usage: app.spending.thisMonth(), nudges: app.reminders.active(), grocery: app.lists.items("grocery"),
@@ -172,17 +179,75 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("DELETE", "/api/memory/:id", ({ params }) => app.memory.delete(num(params.id)) ?? { ok: false });
 
   // --- meals ---
+  // Meal routes report problems as 400s with a plain message the Meals tab can show.
+  const mealsTry = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, (e as Error).message);
+    }
+  };
+  const week = (s: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new HttpError(400, "week must be YYYY-MM-DD");
+    return s;
+  };
   route("GET", "/api/meals", () => app.meals.recent(8));
+  route("GET", "/api/meals/overview", () => {
+    const target = app.mealTargetWeek();
+    return {
+      target, current: app.mealCurrentWeek(),
+      weeks: app.meals.weeks(6).map((w) => app.mealWeekView(w)),
+      // New foods from nights already past that nobody has said how they went.
+      feedbackDue: app.meals.feedbackDue(target, 3).filter((f) => f.date < ymdStr(localDate(new Date(), app.settings.get().general.timezone))),
+      prefsStarted: app.mealPrefs.get().started,
+      skylight: !!app.skylight.config(),
+    };
+  });
+  route("GET", "/api/meals/preferences", () => app.mealPrefs.get());
+  route("POST", "/api/meals/preferences", ({ body }) => mealsTry(() => app.mealPrefs.update(body ?? {})));
+  route("POST", "/api/meals/plan", ({ body }) => mealsTry(async () => {
+    const w = await app.mealPlanner.plan(week(String(body?.weekStart ?? app.mealTargetWeek())));
+    app.events.emit("meals", { weekStart: w.weekStart });
+    return app.mealWeekView(w);
+  }));
+  route("POST", "/api/meals/:week/approve", ({ params }) => mealsTry(async () => {
+    const w = app.meals.approve(week(params.week));
+    app.events.emit("meals", { weekStart: w.weekStart });
+    const published = await app.publishMealWeek(w.weekStart, { waitForGrocery: true });
+    return { week: app.mealWeekView(app.meals.week(w.weekStart)!), ...published, grocery: app.mealGroceryChanges(w.weekStart) };
+  }));
+  route("POST", "/api/meals/:week/night", ({ params, body }) => mealsTry(async () => {
+    const r = await app.changeMealNight(week(params.week), body ?? {});
+    return { ...r, week: app.mealWeekView(r.week) };
+  }));
+  route("POST", "/api/meals/:week/ideas", ({ params, body }) => mealsTry(async () => ({
+    ideas: await app.mealPlanner.ideas(week(params.week), body?.audience === "kids" ? "kids" : "adults", String(body?.date ?? ""), Array.isArray(body?.exclude) ? body.exclude.map(String) : []),
+  })));
+  route("GET", "/api/meals/:week/grocery", ({ params }) => mealsTry(() => app.mealGroceryChanges(week(params.week))));
+  route("POST", "/api/meals/:week/grocery", ({ params, body }) => mealsTry(() => {
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(String).filter((x) => x.trim()) : []);
+    return app.applyMealGrocery(week(params.week), { add: list(body?.add), declined: list(body?.declined), remove: list(body?.remove) });
+  }));
+  // Called when the grocery review closes: emails the approved week (never twice for the same plan).
+  route("POST", "/api/meals/:week/email", ({ params }) => mealsTry(() => app.emailMealPlan(week(params.week))));
+  route("POST", "/api/meals/:week/feedback", ({ params, body }) => mealsTry(() => {
+    const result = String(body?.result);
+    if (!["liked", "okay", "refused"].includes(result)) throw new HttpError(400, "result must be liked, okay or refused");
+    app.mealFeedback(week(params.week), String(body?.date ?? ""), result as "liked" | "okay" | "refused");
+    return { ok: true };
+  }));
+  route("POST", "/api/meals/:week/prep", ({ params, body }) => mealsTry(() => {
+    app.meals.setPrep(week(params.week), Array.isArray(body?.prep) ? body.prep.map(String) : []);
+    app.events.emit("meals", { weekStart: params.week });
+    return app.mealWeekView(app.meals.week(params.week)!);
+  }));
   route("POST", "/api/meals/:week/:audience/status", async ({ params, body }) => {
     const status = String(body?.status);
     app.meals.setStatus(params.week, params.audience, status);
     if (status !== "approved") return { ok: true };
-    // Approving the plan sends the week's dinners to Skylight (when connected and turned on).
-    try {
-      return { ok: true, skylight: await app.sendMealsToSkylight(params.week) };
-    } catch (e) {
-      return { ok: true, skylight: { error: plainError(e) } };
-    }
+    // Approving the plan sends the week's dinners to Skylight and emails the plan (each when connected and turned on).
+    return { ok: true, ...(await app.publishMealWeek(params.week)) };
   });
   route("POST", "/api/meals/:week/send-to-skylight", async ({ params }) => {
     try {
@@ -197,17 +262,28 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     const from = query.get("from") ?? "";
     const to = query.get("to") ?? "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new HttpError(400, "from and to must be YYYY-MM-DD");
-    if (!app.skylight.config()) return { connected: false, events: [] };
-    try {
-      return { connected: true, events: await app.skylight.events(from, to, app.settings.get().general.timezone) };
-    } catch (e) {
-      return { connected: true, events: [], error: plainError(e) };
-    }
+    const tz = app.settings.get().general.timezone;
+    // Both calendars load at once; one failing still shows the other, with a note about the failure.
+    const load = async <T>(connected: boolean, get: () => Promise<T[]>, why: (e: unknown) => string) => {
+      if (!connected) return { status: { connected: false }, events: [] as T[] };
+      try {
+        return { status: { connected: true }, events: await get() };
+      } catch (e) {
+        return { status: { connected: true, error: why(e) }, events: [] as T[] };
+      }
+    };
+    const [google, skylight] = await Promise.all([
+      load(!!app.google.config(), () => app.google.events(from, to, tz), googleError),
+      load(!!app.skylight.config(), () => app.skylight.events(from, to, tz), plainError),
+    ]);
+    return { sources: { google: google.status, skylight: skylight.status }, events: mergeEvents(google.events, skylight.events) };
   });
 
   // --- settings ---
   route("GET", "/api/settings", () => ({ settings: app.settings.get(), schema: SCHEMA }));
-  route("PATCH", "/api/settings", ({ body }) => {
+  route("PATCH", "/api/settings", ({ body, remote }) => {
+    if (remote && Object.keys(body?.changes ?? {}).some((k) => k.startsWith("backups."))) throw new HttpError(403, "Backup settings can only be changed on the computer.");
+    if (remote && Object.keys(body?.changes ?? {}).some((k) => k.startsWith("agents."))) throw new HttpError(403, "Coding team settings can only be changed on the computer.");
     try {
       return { settings: app.settings.update(body?.changes ?? {}) };
     } catch (e) {
@@ -220,8 +296,63 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/connectors/:id/submit", ({ params, body }) => app.connectors.get(params.id).submit(String(body?.step ?? ""), body?.inputs ?? {}));
   route("POST", "/api/connectors/:id/test", ({ params }) => app.connectors.get(params.id).test());
   route("POST", "/api/connectors/:id/disconnect", async ({ params }) => (await app.connectors.get(params.id).disconnect(), { ok: true }));
+  // Google sign-in: the wizard's "Sign in with Google" link starts here, and Google sends the browser back to the callback.
+  const googleRedirect = `http://127.0.0.1:${opts.port}/api/connectors/google/callback`;
+  route("GET", "/api/connectors/google/start", ({ res }) => {
+    try {
+      res.writeHead(302, { Location: app.google.authorizeUrl(googleRedirect), "Cache-Control": "no-store" });
+      res.end();
+    } catch (e) {
+      htmlPage(res, 400, "Google sign-in", (e as Error).message);
+    }
+  });
+  route("GET", "/api/connectors/google/callback", async ({ res, query }) => {
+    const r = await app.google.finishSignIn(query);
+    htmlPage(res, r.ok ? 200 : 400, r.ok ? "Signed in to Google" : "Google sign-in didn't finish", r.message);
+  });
   route("GET", "/api/models", () => app.db.getKv("openrouter:models", { at: null, models: [] }));
 
+  // --- iPhone: PIN sign-in, signed-in phones, notifications ---
+  route("GET", "/api/remote/me", ({ remote, device }) => ({
+    remote, signedIn: !remote || !!device, device, hasPin: app.remote.hasPin(), lockedForSec: app.remote.lockedFor(), pinLength: PIN_LENGTH,
+  }));
+  route("POST", "/api/remote/login", ({ req, res, body, remote }) => {
+    if (!remote) return { ok: true }; // this computer never needs the PIN
+    const r = app.remote.login(String(body?.pin ?? ""), {
+      userAgent: req.headers["user-agent"], tailscaleUser: String(req.headers["tailscale-user-login"] ?? "") || null,
+    });
+    if (!r.ok) throw new HttpError(r.retryAfterSec ? 429 : 401, r.error);
+    res.setHeader("Set-Cookie", sessionCookie(r.token));
+    return { ok: true, device: r.device };
+  });
+  route("POST", "/api/remote/logout", ({ res, device }) => {
+    if (device) app.remote.signOut(device.id);
+    res.setHeader("Set-Cookie", clearedCookie);
+    return { ok: true };
+  });
+  route("GET", "/api/remote/devices", () => app.remote.devices());
+  route("DELETE", "/api/remote/devices/:id", ({ params }) => ({ ok: app.remote.signOut(num(params.id)) }));
+  route("GET", "/api/push/key", async () => ({ publicKey: await app.push.publicKey() }));
+  route("POST", "/api/push/subscribe", ({ body, device }) => {
+    if (!device) throw new HttpError(400, "Notifications are turned on from the iPhone's Home Screen app.");
+    try {
+      app.push.subscribe(device.id, body?.subscription);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    if (!app.settings.get().notifications.phonePush) app.settings.update({ "notifications.phonePush": true });
+    app.events.emit("phones", {});
+    return { ok: true };
+  });
+  route("POST", "/api/push/unsubscribe", ({ device }) => {
+    if (device) app.push.unsubscribe(device.id);
+    app.events.emit("phones", {});
+    return { ok: true };
+  });
+  route("POST", "/api/push/test", async ({ device }) => {
+    if (!device) throw new HttpError(400, "Send a test from the iPhone, or use Test on the iPhone connector.");
+    return app.push.send({ title: "Test notification", body: "Notifications from your assistant are working.", url: "/today", tag: "test", badge: app.reminders.active().length }, { sessionId: device.id });
+  });
   // --- coding team ---
   route("GET", "/api/agents/status", async () => {
     const gh = await app.connectors.get("github").status();
@@ -261,8 +392,30 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("GET", "/api/usage", () => app.spending.thisMonth());
   route("GET", "/api/skills", () => app.skills.list());
   route("GET", "/api/skills/:name", ({ params, query }) => ({ text: app.skills.read(params.name, query.get("file") ?? "SKILL.md") }));
-  route("GET", "/api/backups", () => app.backups());
-  route("POST", "/api/backups/run", async () => app.runDaily());
+  route("GET", "/api/backups", () => {
+    const n = app.backups.network();
+    return {
+      local: app.backups.listLocal(), network: n ? { ...n, location: describeShare(n) } : null,
+      status: app.backups.status(), freshInstall: app.backups.freshInstall(), restoredAt: app.db.getKv("backups:restoredAt", null),
+    };
+  });
+  // Listed separately: it can take a few seconds while the network folder connects.
+  route("GET", "/api/backups/network", async () => {
+    try {
+      return { items: await app.backups.listNetwork() };
+    } catch (e) {
+      return { items: [], error: (e as Error).message };
+    }
+  });
+  route("POST", "/api/backups/run", () => app.backups.run());
+  route("POST", "/api/backups/network/test", ({ body }) => app.backups.test(body?.config, body?.password, body?.trustNewServer === true));
+  route("POST", "/api/backups/network", ({ body }) => app.backups.saveNetwork(body?.config, body?.password, body?.trustNewServer === true));
+  route("DELETE", "/api/backups/network", async () => (await app.backups.removeNetwork(), { ok: true }));
+  route("POST", "/api/backups/restore", ({ body }) => {
+    const where = body?.where === "network" ? "network" : "local";
+    return app.backups.restore(where, String(body?.name ?? ""));
+  });
+  route("POST", "/api/backups/fresh/dismiss", () => (app.backups.dismissFreshInstall(), { ok: true }));
   // One desktop window at a time: bring an open one forward instead of opening another.
   route("POST", "/api/desktop/open", () => {
     const focus = focusDesktopWindow();
@@ -274,10 +427,27 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/desktop/attention", () => (app.events.emit("attention", {}), { ok: true, appWindows: app.events.appWindowCount }));
 
   const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`]);
+  /** Remote requests must come to the computer's private Tailscale name (`tailscale serve`). */
+  const remoteHostOk = (host: string | undefined) => {
+    const h = (host ?? "").replace(/:\d+$/, "").toLowerCase();
+    return h.endsWith(".ts.net") || (!!app.tailscale.last?.dnsName && h === app.tailscale.last.dnsName.toLowerCase());
+  };
+  /** Paths a phone may use before entering the PIN. */
+  const OPEN_TO_PHONES = new Set(["GET /api/remote/me", "POST /api/remote/login"]);
+  /** Things that stay on the computer. */
+  const COMPUTER_ONLY = [/^\/api\/connectors(\/|$)/, /^\/api\/backups(\/|$)/, /^\/api\/desktop\//, /^\/api\/remote\/devices/];
 
   const isRemote = (req: IncomingMessage) => {
     const addr = req.socket.remoteAddress ?? "";
     return !!req.headers["x-forwarded-for"] || !!req.headers["tailscale-user-login"] || !(addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1");
+  };
+
+  const htmlPage = (res: ServerResponse, status: number, title: string, message: string) => {
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>` +
+      `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#2C282C;background:#F6F1E7">` +
+      `<h1 style="color:#405542">${esc(title)}</h1><p>${esc(message)}</p></body>`);
   };
 
   const send = (res: ServerResponse, status: number, data: unknown) => {
@@ -303,6 +473,21 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
       req.on("error", reject);
     });
 
+  /** The Home Screen app's name follows the assistant's name in Settings. */
+  const sendManifest = (res: ServerResponse) => {
+    const name = app.settings.get().general.assistantName || "Assistant";
+    res.writeHead(200, { "Content-Type": MIME[".webmanifest"], "Cache-Control": "no-cache" });
+    res.end(JSON.stringify({
+      name, short_name: name.slice(0, 12), id: "/", start_url: "/?app=1", scope: "/", display: "standalone",
+      background_color: "#f4efe3", theme_color: "#3f7f87",
+      icons: [
+        { src: "/icon.svg", sizes: "any", type: "image/svg+xml" },
+        { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+        { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      ],
+    }));
+  };
+
   const serveStatic = (req: IncomingMessage, res: ServerResponse, pathname: string) => {
     if (!existsSync(opts.webDir)) {
       res.writeHead(503, { "Content-Type": "text/plain" });
@@ -323,9 +508,23 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       if (!isRemote(req) && !allowedHosts.has(req.headers.host ?? "")) return send(res, 421, { error: "Unexpected host" });
-      if (isRemote(req)) return send(res, 403, { error: "Remote access isn't set up yet. Connect the iPhone in Settings > Connectors." });
-      if (!url.pathname.startsWith("/api/")) return serveStatic(req, res, url.pathname);
+      const remote = isRemote(req);
       const method = req.method ?? "GET";
+      let device: Device | null = null;
+      if (remote) {
+        if (!remoteHostOk(req.headers.host)) return send(res, 421, { error: "Unexpected host" });
+        if (!app.remote.hasPin()) {
+          const msg = "iPhone access isn't set up yet. On the computer, open Settings > Connectors > iPhone.";
+          return url.pathname.startsWith("/api/") ? send(res, 403, { error: msg }) : htmlPage(res, 403, "Almost there", msg);
+        }
+        device = app.remote.session(readCookie(req.headers.cookie, SESSION_COOKIE));
+        if (url.pathname.startsWith("/api/")) {
+          if (!device && !OPEN_TO_PHONES.has(`${method} ${url.pathname}`)) return send(res, 401, { error: "Enter your PIN.", signIn: true });
+          if (COMPUTER_ONLY.some((r) => r.test(url.pathname))) return send(res, 403, { error: "That can only be changed on the computer." });
+        }
+      }
+      if (url.pathname === "/manifest.webmanifest") return sendManifest(res);
+      if (!url.pathname.startsWith("/api/")) return serveStatic(req, res, url.pathname);
       if (method !== "GET" && req.headers["x-assistant"] !== "1") return send(res, 403, { error: "Missing X-Assistant header" });
       for (const r of routes) {
         if (r.method !== method) continue;
@@ -333,7 +532,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
         if (!m) continue;
         const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
         const body = method === "GET" || method === "DELETE" ? {} : await readBody(req);
-        const out = await r.handler({ req, res, params, query: url.searchParams, body });
+        const out = await r.handler({ req, res, params, query: url.searchParams, body, remote, device });
         if (out !== undefined) send(res, 200, out);
         return;
       }

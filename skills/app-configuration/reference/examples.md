@@ -15,3 +15,7 @@
 | "Use Claude for chat" | models.chat | "anthropic/claude-sonnet-5.5" (check the model list) |
 | "Budget $40 a month" | models.monthlyCapUsd | 40 (confirm first) |
 | "Don't email the meal plan" | meals.emailPlan | false |
+| "Email the plan to my other address" | meals.emailTo | "address they give" |
+| "Tell me about tomorrow's events at 6 instead" | calendarReminders.tomorrowTime | "18:00" |
+| "Remind me 30 minutes before appointments" | calendarReminders.beforeEach, calendarReminders.beforeMinutes | true, 30 |
+| "Also give me planning reminders for birthdays on the calendar" | calendarReminders.prepWords | add "birthday" to the list |

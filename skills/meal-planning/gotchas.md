@@ -15,3 +15,13 @@
   capitals, punctuation and plurals don't matter, but extra words do. Reuse the family's exact
   name for a dish they already have ("Chicken alfredo", not "Creamy chicken alfredo"), or a
   second recipe gets added. Put sides in `notes`, not in the meal name.
+- **Don't replan an approved week.** It's refused. Change single nights with `change_dinner`; the
+  edit goes to Skylight and the grocery review on its own.
+- **Regular nights win.** A regular night ("Sunday: Pizza") replaces whatever was planned that
+  night. Give its ingredients under the same dish name, or the grocery list won't have them.
+- **Skipped nights keep their dinner.** "Eating out" hides a night's dinner from Skylight and the
+  grocery list but remembers it, so switching back to "Cooking" brings it back.
+- **Shared dinners count once.** When the kids' dinner has the same name as the adults', its
+  ingredients aren't added twice; put the whole family's amounts on the adults' side.
+- **Interview questions live in two places:** `reference/interview.md` (chat) and
+  `server/src/meal-prefs.ts` (the Meals tab). Change both together.

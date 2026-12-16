@@ -6,13 +6,15 @@
 #   ./setup.sh --no-start               install but don't start or open the window
 #
 # What it does:
-#   1. Installs system tools (pop-up notifications, keyring access, curl, window raising, the GitHub CLI
-#      and a sandbox for the coding team) with apt.
+#   1. Installs system tools (pop-up notifications, keyring access, curl, window raising, network folders,
+#      the GitHub CLI and a sandbox for the coding team) with apt.
 #   2. Installs Node.js 24 with nvm if it isn't there yet.
 #   3. Installs packages and builds the web app and the service.
 #   4. Copies your profile (if given) to ~/.config/ai-assistant/profile.json. It never goes in the repo.
 #   5. Installs a background service (systemd user unit) so the assistant is always on.
 #   6. Adds a login item that opens the window, and an app-menu launcher.
+#   7. Installs Tailscale and signs this computer in, so your iPhone can reach the app privately
+#      (finish in the app: Settings > Connectors > iPhone). Skip with --no-tailscale.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,11 +28,13 @@ NODE_MAJOR=24
 
 PROFILE=""
 START=1
+TAILSCALE=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile) PROFILE="${2:?--profile needs a file path}"; shift 2 ;;
     --no-start) START=0; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --no-tailscale) TAILSCALE=0; shift ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
   esac
 done
@@ -50,6 +54,8 @@ command -v secret-tool >/dev/null || need+=(libsecret-tools)
 command -v curl >/dev/null || need+=(curl)
 command -v git >/dev/null || need+=(git)
 command -v wmctrl >/dev/null || need+=(wmctrl)   # brings the open window to the front
+command -v gio >/dev/null || need+=(libglib2.0-bin)  # network backup folders (SMB, NFS, SFTP) through gvfs
+[[ -e /usr/libexec/gvfsd-smb || -e /usr/lib/gvfs/gvfsd-smb ]] || need+=(gvfs-backends)
 command -v bwrap >/dev/null || need+=(bubblewrap) # sandbox for the coding team's commands
 if ((${#need[@]})); then
   if command -v apt-get >/dev/null; then
@@ -207,6 +213,30 @@ EOF
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
 echo "    Done. Look for \"AI Assistant\" in your app menu."
 
+# 7. Tailscale for the iPhone ---------------------------------------------------------------
+# A private network between your own devices: only devices signed in to your Tailscale account can
+# reach the app's address, and nothing is opened to the internet. The app's own wizard then turns
+# on the private HTTPS address and sets the PIN.
+if ((TAILSCALE)); then
+  say "Setting up Tailscale (for iPhone access)"
+  if ! command -v tailscale >/dev/null; then
+    echo "    Installing Tailscale from tailscale.com (your password may be asked)"
+    curl -fsSL https://tailscale.com/install.sh | sh >/dev/null || warn "Couldn't install Tailscale. iPhone access needs it; run setup again later."
+  fi
+  if command -v tailscale >/dev/null; then
+    # Lets the app turn its private address on and off without asking for your password.
+    sudo tailscale set --operator="$USER" 2>/dev/null || warn "Couldn't let your account manage Tailscale. Run: sudo tailscale set --operator=$USER"
+    if tailscale status --json 2>/dev/null | grep -q '"BackendState": *"Running"'; then
+      echo "    Signed in as $(tailscale status --json | "$NODE_BIN" -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(j.User?.[j.Self?.UserID]?.LoginName ?? "your account")')."
+    else
+      echo "    Sign this computer in to Tailscale. A link appears below: open it, sign in (Google, Apple"
+      echo "    or Microsoft all work) and use the same account on your iPhone later."
+      tailscale up --timeout=10m || warn "Tailscale sign-in didn't finish. Run setup again, or run: tailscale up"
+    fi
+    echo "    Next: in the app, open Settings > Connectors > iPhone."
+  fi
+fi
+
 # Finish ------------------------------------------------------------------------------------
 if ((START)); then
   say "Starting the assistant"
@@ -217,6 +247,7 @@ cat <<EOF
 
 $(printf '\033[1;32m')All set.$(printf '\033[0m')
   Next: in the app, open Settings > Connectors and connect OpenRouter (paste your API key).
+  iPhone:               Settings > Connectors > iPhone walks you through it.
   Open it any time:     ./start-assistant.sh   (or "AI Assistant" in the app menu)
   Open in a browser tab: ./start-assistant.sh --browser
   Check the service:    systemctl --user status $APP_ID

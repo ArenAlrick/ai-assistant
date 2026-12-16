@@ -253,7 +253,17 @@ export class SkylightApi {
 export type RecipeOptions = { write: RecipeWriter | null; whyNot?: string };
 export type MealsSent = { sent: number; recipesAdded?: string[]; recipeProblem?: string };
 
-export type CalendarEvent = { id: string; title: string; start: string; end: string | null; allDay: boolean; location: string | null; who: string[]; source: string };
+/**
+ * One calendar event, from Skylight or Google. Timed events have ISO date-times; all-day events have
+ * YYYY-MM-DD dates and an end date that is the day after. The optional fields come from Google.
+ */
+export type CalendarEvent = {
+  id: string; title: string; start: string; end: string | null; allDay: boolean; location: string | null; who: string[]; source: string;
+  /** The calendar's name, its id, and its color (hex). */
+  calendar?: string; calendarId?: string; color?: string;
+  /** A link to open the event in Google Calendar, and its description. */
+  url?: string; notes?: string;
+};
 
 const enc = (s: string) => encodeURIComponent(s);
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ").replace(/(es|s)$/, "");

@@ -7,14 +7,16 @@
 	import SettingField from '#lib/components/SettingField.svelte';
 	import Connectors from '#lib/components/Connectors.svelte';
 	import People from '#lib/components/People.svelte';
+	import BackupsPanel from '#lib/components/BackupsPanel.svelte';
+	import PhonesPanel from '#lib/components/PhonesPanel.svelte';
+	import ThisPhone from '#lib/components/ThisPhone.svelte';
 
-	const current = $derived(page.url.searchParams.get('section') ?? 'connectors');
+	// On the iPhone, Connectors and backups stay on the computer, and "This iPhone" comes first.
+	const current = $derived(page.url.searchParams.get('section') ?? (app.remote ? 'phone' : 'connectors'));
 	const section = $derived(app.schema.find((s) => s.id === current));
-	let backups = $state<{ file: string; bytes: number; at: string }[]>([]);
 	let health = $state<any>(null);
 
 	async function loadExtras() {
-		if (current === 'backups') backups = await api.get('/api/backups');
 		if (current === 'about') health = await api.get('/api/health');
 	}
 	onMount(loadExtras);
@@ -23,16 +25,11 @@
 		loadExtras();
 	});
 
-	async function backupNow() {
-		const r = await api.post('/api/backups/run');
-		toast(r.backupError ? `Backup failed: ${r.backupError}` : 'Backup saved');
-		backups = await api.get('/api/backups');
-	}
-	const nav = $derived([
-		{ id: 'connectors', title: 'Connectors' },
-		...app.schema.map((s) => ({ id: s.id, title: s.title })),
-		{ id: 'about', title: 'About' }
-	]);
+	const nav = $derived(
+		app.remote
+			? [{ id: 'phone', title: 'This iPhone' }, ...app.schema.filter((s) => s.id !== 'backups').map((s) => ({ id: s.id, title: s.title })), { id: 'about', title: 'About' }]
+			: [{ id: 'connectors', title: 'Connectors' }, ...app.schema.map((s) => ({ id: s.id, title: s.title })), { id: 'about', title: 'About' }]
+	);
 </script>
 
 <div class="page settings">
@@ -53,6 +50,14 @@
 			<h2>Connectors</h2>
 			<p class="muted">Link the services the assistant works with. Each one walks you through setup, and you can test, switch accounts or disconnect any time.</p>
 			<Connectors />
+			<PhonesPanel />
+		{:else if current === 'phone' && app.remote}
+			<h2>This iPhone</h2>
+			<p class="muted">Notifications and sign-in for this phone.</p>
+			<ThisPhone />
+		{:else if (current === 'connectors' || current === 'backups') && app.remote}
+			<h2>On the computer only</h2>
+			<p class="muted">Connectors, the PIN and backups can only be changed on the computer.</p>
 		{:else if current === 'about'}
 			<h2>About</h2>
 			{#if health}
@@ -81,14 +86,7 @@
 			</div>
 			{#if section.id === 'backups'}
 				<br />
-				<div class="card stack">
-					<div class="row"><h3>Recent backups</h3><button onclick={backupNow}>Back up now</button></div>
-					{#each backups as b}
-						<p class="small">{new Date(b.at).toLocaleString()} · {(b.bytes / 1024).toFixed(0)} KB · <span class="muted">{b.file}</span></p>
-					{:else}
-						<p class="small muted">No backups yet. The first one runs tonight.</p>
-					{/each}
-				</div>
+				<BackupsPanel />
 			{/if}
 		{/if}
 	</section>
