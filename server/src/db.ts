@@ -202,6 +202,29 @@ export const MIGRATIONS: string[] = [
   -- The grocery-list reminder comes after the 10 AM planning reminder, so the list includes the week's dinners.
   UPDATE kv SET value = json_set(value, '$.meals.groceryListTime', '11:00') WHERE key = 'settings' AND json_extract(value, '$.meals.groceryListTime') = '09:00';
   `,
+  // 5: iPhone access: signed-in phones (only a hash of each sign-in token is kept) and their
+  // notification subscriptions, which go away when the phone is signed out.
+  `
+  CREATE TABLE remote_sessions (
+    id INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,          -- sha256 of the cookie's token
+    name TEXT NOT NULL,                       -- "iPhone", "iPad", ...
+    tailscale_user TEXT,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  CREATE TABLE push_subscriptions (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES remote_sessions(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_ok_at TEXT,
+    failures INTEGER NOT NULL DEFAULT 0
+  );
+  `,
 ];
 
 export type Row = Record<string, any>;

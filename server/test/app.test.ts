@@ -78,8 +78,9 @@ test("writes need the X-Assistant header and a local Host", async () => {
     http.get({ host: "127.0.0.1", port: PORT, path: "/api/health", headers: { Host: "evil.example:8765" } }, (r) => { r.resume(); resolve(r.statusCode!); });
   });
   assert.equal(status2, 421);
+  // Through a proxy but not to the private Tailscale name: refused (see iphone.test.ts for the phone).
   const res3 = await fetch(base + "/api/health", { headers: { "X-Forwarded-For": "100.64.0.2" } });
-  assert.equal(res3.status, 403);
+  assert.equal(res3.status, 421);
 });
 
 test("chat without a key explains how to connect", async () => {

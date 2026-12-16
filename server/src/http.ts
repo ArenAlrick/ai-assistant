@@ -1,7 +1,8 @@
 // HTTP API + static UI on node:http (no framework, so the idle footprint stays small).
 // Security: binds to 127.0.0.1 only; rejects foreign Host headers (DNS rebinding) and requires a
 // custom header on every write (blocks cross-site requests from web pages). Remote access (iPhone)
-// arrives through Tailscale and must carry a PIN session; that connector ships in a later update.
+// arrives through `tailscale serve` on the computer's private *.ts.net address and must carry a PIN
+// sign-in cookie. Phones can't reach Connectors, the PIN, backups or the desktop window controls.
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
@@ -13,9 +14,11 @@ import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
 import { focusDesktopWindow, openDesktopWindow } from "./system.ts";
 import { localDate, ymdStr } from "./time.ts";
+import { clearedCookie, PIN_LENGTH, readCookie, SESSION_COOKIE, sessionCookie, type Device } from "./remote.ts";
 
 type Params = Record<string, string>;
-type Ctx = { req: IncomingMessage; res: ServerResponse; params: Params; query: URLSearchParams; body: any };
+/** `device` is the signed-in phone for remote requests (null on this computer). */
+type Ctx = { req: IncomingMessage; res: ServerResponse; params: Params; query: URLSearchParams; body: any; remote: boolean; device: Device | null };
 type Handler = (c: Ctx) => unknown | Promise<unknown>;
 
 class HttpError extends Error {
@@ -61,7 +64,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   }));
   // ?app=1 marks the desktop app window, which only counts when it's on this computer.
   route("GET", "/api/events", ({ req, res, query }) => (app.events.attach(res, { appWindow: query.get("app") === "1" && !isRemote(req) }), undefined));
-  route("GET", "/api/bootstrap", async () => ({
+  route("GET", "/api/bootstrap", async ({ remote, device }) => ({
+    remote, device,
     settings: app.settings.get(), schema: SCHEMA,
     connectors: (await app.connectors.describe()).map((c) => ({ id: c.id, name: c.name, connected: c.status.connected })),
     usage: app.spending.thisMonth(), nudges: app.reminders.active(), grocery: app.lists.items("grocery"),
@@ -277,7 +281,8 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
 
   // --- settings ---
   route("GET", "/api/settings", () => ({ settings: app.settings.get(), schema: SCHEMA }));
-  route("PATCH", "/api/settings", ({ body }) => {
+  route("PATCH", "/api/settings", ({ body, remote }) => {
+    if (remote && Object.keys(body?.changes ?? {}).some((k) => k.startsWith("backups."))) throw new HttpError(403, "Backup settings can only be changed on the computer.");
     try {
       return { settings: app.settings.update(body?.changes ?? {}) };
     } catch (e) {
@@ -305,6 +310,48 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     htmlPage(res, r.ok ? 200 : 400, r.ok ? "Signed in to Google" : "Google sign-in didn't finish", r.message);
   });
   route("GET", "/api/models", () => app.db.getKv("openrouter:models", { at: null, models: [] }));
+
+  // --- iPhone: PIN sign-in, signed-in phones, notifications ---
+  route("GET", "/api/remote/me", ({ remote, device }) => ({
+    remote, signedIn: !remote || !!device, device, hasPin: app.remote.hasPin(), lockedForSec: app.remote.lockedFor(), pinLength: PIN_LENGTH,
+  }));
+  route("POST", "/api/remote/login", ({ req, res, body, remote }) => {
+    if (!remote) return { ok: true }; // this computer never needs the PIN
+    const r = app.remote.login(String(body?.pin ?? ""), {
+      userAgent: req.headers["user-agent"], tailscaleUser: String(req.headers["tailscale-user-login"] ?? "") || null,
+    });
+    if (!r.ok) throw new HttpError(r.retryAfterSec ? 429 : 401, r.error);
+    res.setHeader("Set-Cookie", sessionCookie(r.token));
+    return { ok: true, device: r.device };
+  });
+  route("POST", "/api/remote/logout", ({ res, device }) => {
+    if (device) app.remote.signOut(device.id);
+    res.setHeader("Set-Cookie", clearedCookie);
+    return { ok: true };
+  });
+  route("GET", "/api/remote/devices", () => app.remote.devices());
+  route("DELETE", "/api/remote/devices/:id", ({ params }) => ({ ok: app.remote.signOut(num(params.id)) }));
+  route("GET", "/api/push/key", async () => ({ publicKey: await app.push.publicKey() }));
+  route("POST", "/api/push/subscribe", ({ body, device }) => {
+    if (!device) throw new HttpError(400, "Notifications are turned on from the iPhone's Home Screen app.");
+    try {
+      app.push.subscribe(device.id, body?.subscription);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    if (!app.settings.get().notifications.phonePush) app.settings.update({ "notifications.phonePush": true });
+    app.events.emit("phones", {});
+    return { ok: true };
+  });
+  route("POST", "/api/push/unsubscribe", ({ device }) => {
+    if (device) app.push.unsubscribe(device.id);
+    app.events.emit("phones", {});
+    return { ok: true };
+  });
+  route("POST", "/api/push/test", async ({ device }) => {
+    if (!device) throw new HttpError(400, "Send a test from the iPhone, or use Test on the iPhone connector.");
+    return app.push.send({ title: "Test notification", body: "Notifications from your assistant are working.", url: "/today", tag: "test", badge: app.reminders.active().length }, { sessionId: device.id });
+  });
 
   // --- usage, skills, backups, desktop ---
   route("GET", "/api/usage", () => app.spending.thisMonth());
@@ -345,6 +392,15 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("POST", "/api/desktop/attention", () => (app.events.emit("attention", {}), { ok: true, appWindows: app.events.appWindowCount }));
 
   const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`]);
+  /** Remote requests must come to the computer's private Tailscale name (`tailscale serve`). */
+  const remoteHostOk = (host: string | undefined) => {
+    const h = (host ?? "").replace(/:\d+$/, "").toLowerCase();
+    return h.endsWith(".ts.net") || (!!app.tailscale.last?.dnsName && h === app.tailscale.last.dnsName.toLowerCase());
+  };
+  /** Paths a phone may use before entering the PIN. */
+  const OPEN_TO_PHONES = new Set(["GET /api/remote/me", "POST /api/remote/login"]);
+  /** Things that stay on the computer. */
+  const COMPUTER_ONLY = [/^\/api\/connectors(\/|$)/, /^\/api\/backups(\/|$)/, /^\/api\/desktop\//, /^\/api\/remote\/devices/];
 
   const isRemote = (req: IncomingMessage) => {
     const addr = req.socket.remoteAddress ?? "";
@@ -382,6 +438,21 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
       req.on("error", reject);
     });
 
+  /** The Home Screen app's name follows the assistant's name in Settings. */
+  const sendManifest = (res: ServerResponse) => {
+    const name = app.settings.get().general.assistantName || "Assistant";
+    res.writeHead(200, { "Content-Type": MIME[".webmanifest"], "Cache-Control": "no-cache" });
+    res.end(JSON.stringify({
+      name, short_name: name.slice(0, 12), id: "/", start_url: "/?app=1", scope: "/", display: "standalone",
+      background_color: "#f4efe3", theme_color: "#3f7f87",
+      icons: [
+        { src: "/icon.svg", sizes: "any", type: "image/svg+xml" },
+        { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
+        { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      ],
+    }));
+  };
+
   const serveStatic = (req: IncomingMessage, res: ServerResponse, pathname: string) => {
     if (!existsSync(opts.webDir)) {
       res.writeHead(503, { "Content-Type": "text/plain" });
@@ -402,9 +473,23 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       if (!isRemote(req) && !allowedHosts.has(req.headers.host ?? "")) return send(res, 421, { error: "Unexpected host" });
-      if (isRemote(req)) return send(res, 403, { error: "Remote access isn't set up yet. Connect the iPhone in Settings > Connectors." });
-      if (!url.pathname.startsWith("/api/")) return serveStatic(req, res, url.pathname);
+      const remote = isRemote(req);
       const method = req.method ?? "GET";
+      let device: Device | null = null;
+      if (remote) {
+        if (!remoteHostOk(req.headers.host)) return send(res, 421, { error: "Unexpected host" });
+        if (!app.remote.hasPin()) {
+          const msg = "iPhone access isn't set up yet. On the computer, open Settings > Connectors > iPhone.";
+          return url.pathname.startsWith("/api/") ? send(res, 403, { error: msg }) : htmlPage(res, 403, "Almost there", msg);
+        }
+        device = app.remote.session(readCookie(req.headers.cookie, SESSION_COOKIE));
+        if (url.pathname.startsWith("/api/")) {
+          if (!device && !OPEN_TO_PHONES.has(`${method} ${url.pathname}`)) return send(res, 401, { error: "Enter your PIN.", signIn: true });
+          if (COMPUTER_ONLY.some((r) => r.test(url.pathname))) return send(res, 403, { error: "That can only be changed on the computer." });
+        }
+      }
+      if (url.pathname === "/manifest.webmanifest") return sendManifest(res);
+      if (!url.pathname.startsWith("/api/")) return serveStatic(req, res, url.pathname);
       if (method !== "GET" && req.headers["x-assistant"] !== "1") return send(res, 403, { error: "Missing X-Assistant header" });
       for (const r of routes) {
         if (r.method !== method) continue;
@@ -412,7 +497,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
         if (!m) continue;
         const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
         const body = method === "GET" || method === "DELETE" ? {} : await readBody(req);
-        const out = await r.handler({ req, res, params, query: url.searchParams, body });
+        const out = await r.handler({ req, res, params, query: url.searchParams, body, remote, device });
         if (out !== undefined) send(res, 200, out);
         return;
       }

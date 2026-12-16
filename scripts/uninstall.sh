@@ -13,6 +13,12 @@ if command -v systemctl >/dev/null; then
   systemctl --user daemon-reload 2>/dev/null || true
 fi
 pkill -f "server/dist/main.js" 2>/dev/null || true
+# Turn off the app's private Tailscale address (Tailscale itself stays installed).
+PORT="$(grep -E '^ASSISTANT_PORT=' "$CONFIG_DIR/env" 2>/dev/null | cut -d= -f2)"
+if command -v tailscale >/dev/null && tailscale serve status --json 2>/dev/null | grep -q "127.0.0.1:${PORT:-8765}"; then
+  tailscale serve --https=443 off >/dev/null 2>&1 || true
+  echo "Turned off the iPhone address in Tailscale."
+fi
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop" \
       "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$APP_ID.desktop"
 echo "Removed the service, login item and app launcher."
