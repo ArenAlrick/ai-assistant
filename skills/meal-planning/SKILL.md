@@ -15,7 +15,9 @@ the tools below, and point to the Meals tab for reviewing.
 The Meals tab has a guided interview and a Food preferences panel. Answers are memories that start
 with "Food preferences," (subject "meals" or "kids meals"). If there are none, offer the interview
 on the Meals tab, or run `reference/interview.md` in chat: one or two questions per message, saving
-each answer with `save_memory` (subject "meals" or "kids meals"; importance 0.7).
+each answer with `save_food_preference` (not `save_memory`), so it shows in Food preferences on the
+Meals tab. Older food notes saved with `save_memory` (subject "meals" or "kids meals") still count:
+the Meals tab lists them under "Saved from chat" and won't ask for the interview again.
 Regular nights (for example pizza every Sunday) live in Food preferences and are filled in by the
 planner automatically; don't plan over them.
 

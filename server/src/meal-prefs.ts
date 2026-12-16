@@ -26,7 +26,9 @@ export const QUESTIONS: Question[] = [
 ];
 
 export type RegularNight = { day: number; meal: string; who: "everyone" | Audience };
-export type Preferences = { questions: Question[]; answers: Record<string, string>; regular: RegularNight[]; started: boolean };
+/** A food note saved some other way (usually the chat's own interview) that isn't tied to a question. */
+export type ChatNote = { id: number; subject: string; content: string };
+export type Preferences = { questions: Question[]; answers: Record<string, string>; regular: RegularNight[]; fromChat: ChatNote[]; started: boolean };
 
 const KEY = "meals:preferences";
 type Stored = { memoryIds: Record<string, number>; regular: RegularNight[]; started?: boolean };
@@ -51,7 +53,14 @@ export class MealPreferences {
       const m = id ? this.memory.get(id) : undefined;
       if (m && m.content.startsWith(prefix(q))) answers[q.id] = m.content.slice(prefix(q).length).trim();
     }
-    return { questions: QUESTIONS, answers, regular: s.regular, started: !!s.started || Object.keys(answers).length > 0 };
+    // Food notes saved from chat count too, so the Meals tab doesn't ask for an interview already done
+    // there. Notes the Meals tab writes itself (new-food feedback, source "meals") are left out.
+    const linked = new Set(Object.values(s.memoryIds));
+    const fromChat = [...this.memory.list({ subject: "meals", limit: 50 }), ...this.memory.list({ subject: "kids meals", limit: 50 })]
+      .filter((m) => !linked.has(m.id) && m.source !== "meals")
+      .map((m) => ({ id: m.id, subject: m.subject, content: m.content }));
+    const started = !!s.started || Object.keys(answers).length > 0 || fromChat.length > 0;
+    return { questions: QUESTIONS, answers, regular: s.regular, fromChat, started };
   }
 
   /** Saves answers (empty text deletes one) and, when given, the regular nights. */

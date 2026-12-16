@@ -163,6 +163,22 @@ test("food preferences are memories, editable and removable", () => {
   assert.match(app.mealPrefs.summary(), /Kids' safe favorites: Nuggets, pizza/);
 });
 
+test("a food interview done in chat counts: no banner, and its notes show under Saved from chat", async () => {
+  const { runTool } = await import("../src/tools.ts");
+  const ctx = { app, conversationId: app.assistant.currentConversation(new Date()), saved: [] } as any;
+  await runTool("save_memory", JSON.stringify({ content: "The kids love ranch with everything", subject: "kids meals", kind: "preference" }), ctx);
+  const p = app.mealPrefs.get();
+  assert.ok(p.started, "chat notes count as the interview being done");
+  assert.ok(p.fromChat.some((n) => n.content === "The kids love ranch with everything"));
+  assert.ok(!p.fromChat.some((n) => n.content.startsWith("Food preferences,")), "the tab's own answers aren't listed twice");
+
+  const out = await runTool("save_food_preference", JSON.stringify({ question: "kidsDips", answer: "Ranch, ketchup" }), ctx);
+  assert.match(out, /Saved/);
+  assert.equal(app.mealPrefs.get().answers.kidsDips, "Ranch, ketchup", "chat interview answers fill the Food preferences panel");
+  await runTool("save_food_preference", JSON.stringify({ regular_nights: [{ day: 0, meal: "Pizza" }] }), ctx);
+  assert.deepEqual(app.mealPrefs.get().regular, [{ day: 0, meal: "Pizza", who: "everyone" }]);
+});
+
 test("new-food feedback is asked for once, saved to the plan and to memory", async () => {
   replies.push(fullPlan());
   await app.mealPlanner.plan(WEEK);
