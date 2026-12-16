@@ -10,7 +10,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 | # | Feature | Status | What it includes |
 |---|---|---|---|
-| 17 | Easier-to-see chat box | 🔨 | The message box at the bottom of Chat always stays on screen on the iPhone (it was being pushed below the bottom, for example by the notifications banner). It's bigger and stands out: a raised box with a teal edge that glows while you type, a round send button inside it, and larger text. On a computer the cursor is already in the box when Chat opens. |
+| 17 | Easier-to-see chat box ([#16](https://github.com/ArenAlrick/ai-assistant/pull/16)) | 🔨 | The message box at the bottom of Chat always stays on screen on the iPhone (it was being pushed below the bottom, for example by the notifications banner). It's bigger and stands out: a raised box with a teal edge that glows while you type, a round send button inside it, and larger text. On a computer the cursor is already in the box when Chat opens. |
 
 ## Later
 
