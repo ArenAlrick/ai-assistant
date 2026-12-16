@@ -10,7 +10,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 | # | Feature | Status | What it includes |
 |---|---|---|---|
-| 20 | Plan work lives in Spaces | 🔨 | Plans become the timeline and reminders only: the date, countdown, status and 60-day reminders. All the planning work for an occasion lives in its space, made the first time you press Start planning, add a task, or plan in chat: a "To do" list, any other lists, notes, and a new Budget field on spaces. The open plan shows the space's lists, notes and budget, editable in place, with a "Chat about this" button. Existing plan checklists become a "To do" list (checked items stay checked), notes become a "Plan notes" note, and budgets move to the space; nothing is deleted. Next year's plan offers to copy last year's To do list, unchecked. Removing a plan you added archives its space. |
+| 20 | Plan work lives in Spaces ([#19](https://github.com/ArenAlrick/ai-assistant/pull/19)) | 🔨 | Plans become the timeline and reminders only: the date, countdown, status and 60-day reminders. All the planning work for an occasion lives in its space, made the first time you press Start planning, add a task, or plan in chat: a "To do" list, any other lists, notes, and a new Budget field on spaces. The open plan shows the space's lists, notes and budget, editable in place, with a "Chat about this" button. Existing plan checklists become a "To do" list (checked items stay checked), notes become a "Plan notes" note, and budgets move to the space; nothing is deleted. Next year's plan offers to copy last year's To do list, unchecked. Removing a plan you added archives its space. |
 
 ## Later
 
