@@ -263,6 +263,10 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX agent_log_job ON agent_log(job_id, id);
   `,
+  // 7: One-time plans (a trip, a party): the year they happen. Yearly occasions leave it empty.
+  `
+  ALTER TABLE occasions ADD COLUMN once_year INTEGER;
+  `,
 ];
 
 export type Row = Record<string, any>;

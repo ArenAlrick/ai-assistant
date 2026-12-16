@@ -14,6 +14,7 @@ export type Occasion = {
   daysLeft: number;
   detail: string;         // "turns 9", "12th anniversary", couples holiday...
   planningHint: string;
+  once: boolean;          // a one-time plan (drops off once its date has passed)
   plan: { status: string; notes: string; checklist: { text: string; done: boolean }[]; budget: string };
 };
 
@@ -73,13 +74,17 @@ export class Occasions {
   removePerson(name: string): void {
     this.db.run("DELETE FROM people WHERE name=?", name);
   }
-  upsertOccasion(o: { name: string; kind?: string; date: string; startYear?: number; key?: string }): string {
+  /** A yearly occasion, or a one-time one when onceYear is given (e.g. a trip in 2027). */
+  upsertOccasion(o: { name: string; kind?: string; date: string; startYear?: number; onceYear?: number; key?: string }): string {
     if (!/^\d{2}-\d{2}$/.test(o.date)) throw new Error("date must be MM-DD");
-    const key = o.key ?? `${o.kind ?? "custom"}:${slug(o.name)}`;
+    if (!o.name?.trim()) throw new Error("name is required");
+    if (o.onceYear != null && !Number.isInteger(o.onceYear)) throw new Error("onceYear must be a year");
+    const key = o.key ?? `${o.kind ?? "custom"}:${slug(o.name)}${o.onceYear ? `-${o.onceYear}` : ""}`;
     this.db.run(
-      `INSERT INTO occasions(key, name, kind, date, start_year) VALUES(?,?,?,?,?)
-       ON CONFLICT(key) DO UPDATE SET name=excluded.name, kind=excluded.kind, date=excluded.date, start_year=excluded.start_year`,
-      key, o.name, o.kind ?? "custom", o.date, o.startYear ?? null,
+      `INSERT INTO occasions(key, name, kind, date, start_year, once_year) VALUES(?,?,?,?,?,?)
+       ON CONFLICT(key) DO UPDATE SET name=excluded.name, kind=excluded.kind, date=excluded.date,
+         start_year=excluded.start_year, once_year=excluded.once_year`,
+      key, o.name.trim(), o.kind ?? "custom", o.date, o.startYear ?? null, o.onceYear ?? null,
     );
     return key;
   }
@@ -108,7 +113,7 @@ export class Occasions {
   /** Every occasion's next date, soonest first. */
   upcoming(today: Ymd): Occasion[] {
     const out: Occasion[] = [];
-    const withPlan = (o: Omit<Occasion, "plan">): Occasion => ({ ...o, plan: this.getPlan(o.key, o.date.y) });
+    const withPlan = (o: Omit<Occasion, "plan" | "once"> & { once?: boolean }): Occasion => ({ once: false, ...o, plan: this.getPlan(o.key, o.date.y) });
     for (const p of this.people()) {
       if (!p.birthday) continue;
       const date = nextMonthDay(p.birthday, today);
@@ -120,6 +125,14 @@ export class Occasions {
       }));
     }
     for (const o of this.db.all("SELECT * FROM occasions")) {
+      if (o.once_year) {
+        // A one-time plan shows until its date has passed.
+        const [m, d] = (o.date as string).split("-").map(Number);
+        const date = { y: o.once_year as number, m, d };
+        if (diffDays(date, today) < 0) continue;
+        out.push(withPlan({ key: o.key, name: o.name, kind: o.kind, date, daysLeft: diffDays(date, today), detail: "", planningHint: "plans", once: true }));
+        continue;
+      }
       const date = nextMonthDay(o.date, today);
       const years = o.start_year ? date.y - o.start_year : null;
       out.push(withPlan({
