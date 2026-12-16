@@ -11,6 +11,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 | # | Feature | Status | What it includes |
 |---|---|---|---|
 | 17 | Easier-to-see chat box ([#16](https://github.com/ArenAlrick/ai-assistant/pull/16)) | 🔨 | The message box at the bottom of Chat always stays on screen on the iPhone (it was being pushed below the bottom, for example by the notifications banner). It's bigger and stands out: a raised box with a teal edge that glows while you type, a round send button inside it, and larger text. On a computer the cursor is already in the box when Chat opens. |
+| 18 | Plans tab redesign | 🔨 | Plans laid out like Lists: a picker on the left with every plan in date order (a status dot, days left in red inside 2 weeks, skipped ones faded) and a search that also finds notes and tasks; the chosen plan open on the right with its checklist, notes and budget editable in place; remembers the last plan; on a phone, pick a plan then go back. A + New plan button adds a plan with a name and a date, every year or just once (a one-time plan goes away after its date); plans you added can be removed. |
 
 ## Later
 

@@ -200,9 +200,9 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
     },
   },
   {
-    def: { name: "add_occasion", description: "Add a yearly occasion that is not a birthday (anniversary, special day).", parameters: { type: "object", properties: { name: str("e.g. 'Wedding anniversary'"), kind: { type: "string", enum: ["anniversary", "custom"] }, date: str("MM-DD"), start_year: { type: "integer" } }, required: ["name", "date"] } },
+    def: { name: "add_occasion", description: "Add an occasion to plan that is not a birthday: a yearly one (anniversary, special day), or a one-time one (a trip, a party) by giving once_year.", parameters: { type: "object", properties: { name: str("e.g. 'Wedding anniversary', 'Beach trip'"), kind: { type: "string", enum: ["anniversary", "custom"] }, date: str("MM-DD"), start_year: { type: "integer" }, once_year: { type: "integer", description: "Only for a one-time plan: the year it happens." } }, required: ["name", "date"] } },
     run: (a, ctx) => {
-      const key = ctx.app.occasions.upsertOccasion({ name: a.name, kind: a.kind, date: a.date, startYear: a.start_year });
+      const key = ctx.app.occasions.upsertOccasion({ name: a.name, kind: a.kind, date: a.date, startYear: a.start_year, onceYear: a.once_year });
       ctx.app.wakeScheduler();
       return `Saved ${a.name} as ${key}.`;
     },

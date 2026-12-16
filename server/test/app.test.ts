@@ -191,6 +191,21 @@ test("occasion plan updates and the plans endpoint", async () => {
   assert.equal(after.plan.status, "planning");
 });
 
+test("new plans: yearly ones repeat, one-time ones drop off after their date", async () => {
+  const yearly = (await api("/api/occasions", { method: "POST", body: JSON.stringify({ name: "Game night", kind: "custom", date: "04-10" }) })).body.key;
+  const once = (await api("/api/occasions", { method: "POST", body: JSON.stringify({ name: "Beach trip", kind: "custom", date: "07-04", onceYear: 2031 }) })).body.key;
+  assert.equal(once, "custom:beach-trip-2031");
+  const before = app.occasions.upcoming({ y: 2031, m: 7, d: 1 });
+  const trip = before.find((o) => o.key === once)!;
+  assert.deepEqual([trip.once, trip.date, trip.daysLeft], [true, { y: 2031, m: 7, d: 4 }, 3]);
+  assert.equal(before.find((o) => o.key === yearly)!.once, false);
+  const later = app.occasions.upcoming({ y: 2031, m: 7, d: 5 });
+  assert.equal(later.find((o) => o.key === once), undefined);
+  assert.deepEqual(later.find((o) => o.key === yearly)!.date, { y: 2032, m: 4, d: 10 });
+  await api(`/api/occasions/${encodeURIComponent(once)}`, { method: "DELETE" });
+  await api(`/api/occasions/${encodeURIComponent(yearly)}`, { method: "DELETE" });
+});
+
 test("memory search, edit, delete", async () => {
   const found = (await api("/api/memory?q=mushrooms")).body;
   assert.equal(found.length, 1);
