@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The iPhone's sign-in: a 6-digit PIN on a phone-style keypad. It stays signed in for 90 days.
+	// The phone's sign-in: a 6-digit PIN on a phone-style keypad. It stays signed in for 90 days.
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { boot } from '#lib/state.svelte.ts';
@@ -83,7 +83,7 @@
 		<button onclick={() => press('0')} disabled={busy || !!lockedFor}>0</button>
 		<button class="ghost" onclick={back} aria-label="Delete" disabled={!pin.length}>⌫</button>
 	</div>
-	<p class="small muted forgot">Forgot it? Set a new PIN on the computer in Settings &gt; Connectors &gt; iPhone.</p>
+	<p class="small muted forgot">Forgot it? Set a new PIN on the computer in Settings &gt; Connectors &gt; Phone.</p>
 </div>
 
 <style>

@@ -31,7 +31,7 @@
 	<div class="card stack phones">
 		<h3>Signed-in phones</h3>
 		{#if !devices.length}
-			<p class="small muted">None yet. Open the app's address on your iPhone and enter the PIN.</p>
+			<p class="small muted">None yet. Open the app's address on your phone and enter the PIN.</p>
 		{:else}
 			<ul>
 				{#each devices as d (d.id)}

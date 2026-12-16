@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
-	import { app, toast } from '#lib/state.svelte.ts';
+	import { app, phoneWord, toast } from '#lib/state.svelte.ts';
 	import SettingField from '#lib/components/SettingField.svelte';
 	import Connectors from '#lib/components/Connectors.svelte';
 	import People from '#lib/components/People.svelte';
@@ -13,7 +13,7 @@
 	import ThisPhone from '#lib/components/ThisPhone.svelte';
 	import UpdatesPanel from '#lib/components/UpdatesPanel.svelte';
 
-	// On the iPhone, Connectors and backups stay on the computer, and "This iPhone" comes first.
+	// On a phone, Connectors and backups stay on the computer, and "This iPhone" (or "This phone") comes first.
 	const current = $derived(page.url.searchParams.get('section') ?? (app.remote ? 'phone' : 'connectors'));
 	const section = $derived(app.schema.find((s) => s.id === current));
 	let health = $state<any>(null);
@@ -29,7 +29,7 @@
 
 	const nav = $derived(
 		app.remote
-			? [{ id: 'phone', title: 'This iPhone' }, ...app.schema.filter((s) => s.id !== 'backups').map((s) => ({ id: s.id, title: s.title })), { id: 'about', title: 'About' }]
+			? [{ id: 'phone', title: `This ${phoneWord()}` }, ...app.schema.filter((s) => s.id !== 'backups').map((s) => ({ id: s.id, title: s.title })), { id: 'about', title: 'About' }]
 			: [{ id: 'connectors', title: 'Connectors' }, ...app.schema.map((s) => ({ id: s.id, title: s.title })), { id: 'about', title: 'About' }]
 	);
 </script>
@@ -54,7 +54,7 @@
 			<Connectors />
 			<PhonesPanel />
 		{:else if current === 'phone' && app.remote}
-			<h2>This iPhone</h2>
+			<h2>This {phoneWord()}</h2>
 			<p class="muted">Notifications and sign-in for this phone.</p>
 			<ThisPhone />
 		{:else if (current === 'connectors' || current === 'backups') && app.remote}

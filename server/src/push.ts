@@ -1,4 +1,4 @@
-// Push notifications to phones (Web Push, which iPhone Home Screen apps support from iOS 16.4).
+// Push notifications to phones (Web Push: iPhone Home Screen apps from iOS 16.4, and Chrome on Android).
 // The signing keys (VAPID) are made once: the private half lives in the keyring, the public half in
 // the database. Each phone's subscription belongs to its sign-in, so signing a phone out stops its
 // notifications too. Apple, like every push service, only sees encrypted payloads.
@@ -7,20 +7,22 @@ import type { Db } from "./db.ts";
 import { nowIso } from "./db.ts";
 import type { SecretStore } from "./secrets.ts";
 
-export type PushPayload = { title: string; body: string; url: string; tag?: string; badge?: number };
+/** `urgent` sends at high priority, so a sleeping Android phone shows it right away instead of
+ *  holding it for its next wake-up. Used for reminders; tests and routine pushes stay normal. */
+export type PushPayload = { title: string; body: string; url: string; tag?: string; badge?: number; urgent?: boolean };
 export type Subscription = { endpoint: string; keys: { p256dh: string; auth: string } };
 export type Vapid = { publicKey: string; privateKey: string; subject: string };
 /** Sends one push; resolves with the push service's status code. Swapped out in tests. */
-export type PushSender = (sub: Subscription, payload: string, vapid: Vapid) => Promise<number>;
+export type PushSender = (sub: Subscription, payload: string, vapid: Vapid, opts?: { urgent?: boolean }) => Promise<number>;
 
 // Apple requires a contact URL or mailto: in each push. The project page avoids sharing an email address.
 const SUBJECT = "https://github.com/ArenAlrick/ai-assistant";
 
-const defaultSender: PushSender = async (sub, payload, vapid) => {
+const defaultSender: PushSender = async (sub, payload, vapid, opts = {}) => {
   const r = await sendNotification(sub, payload, {
     vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey },
     TTL: 12 * 3600, // a reminder older than 12 hours isn't worth showing
-    urgency: "normal",
+    urgency: opts.urgent ? "high" : "normal",
   });
   return r.statusCode;
 };
@@ -80,11 +82,12 @@ export class Push {
     const out = { sent: 0, failed: 0, removed: 0 };
     if (!rows.length) return out;
     const vapid = await this.keys();
-    const body = JSON.stringify(payload);
+    const { urgent, ...shown } = payload;
+    const body = JSON.stringify(shown);
     await Promise.all(rows.map(async (r) => {
       let status: number;
       try {
-        status = await this.sender({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body, vapid);
+        status = await this.sender({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }, body, vapid, { urgent });
       } catch (e) {
         status = Number((e as { statusCode?: number }).statusCode ?? 0);
       }

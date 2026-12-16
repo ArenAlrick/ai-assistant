@@ -1,4 +1,4 @@
-// Remote access (the iPhone): a 6-digit PIN signs a phone in for 90 days. The computer itself never
+// Remote access (an iPhone or Android phone): a 6-digit PIN signs a phone in for 90 days. The computer itself never
 // needs the PIN. Only a hash of the PIN is stored (scrypt), and only a hash of each phone's session
 // token, so a copy of the database can't be used to sign in.
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -82,7 +82,7 @@ export class RemoteAccess {
 
   login(pin: string, info: { userAgent?: string; tailscaleUser?: string | null } = {}): LoginResult {
     const rec = this.db.getKv<PinRecord | null>("remote:pin", null);
-    if (!rec) return { ok: false, error: "Remote access isn't set up yet. Set a PIN on the computer in Settings > Connectors > iPhone." };
+    if (!rec) return { ok: false, error: "Remote access isn't set up yet. Set a PIN on the computer in Settings > Connectors > Phone." };
     const wait = this.lockedFor();
     if (wait > 0) return { ok: false, error: `Too many wrong PINs. Try again in ${Math.ceil(wait / 60)} minutes.`, retryAfterSec: wait };
     const given = Buffer.from(hashPin(String(pin ?? "").trim(), rec.salt), "hex");

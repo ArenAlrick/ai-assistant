@@ -11,7 +11,7 @@ description: Change any setting by chat (quiet hours, prompt limits, reminder le
    value (for example times are 24-hour "21:00").
 4. Confirm in one line what changed and where to find it in Settings.
 
-## Connectors (OpenRouter, Skylight, Google, iPhone)
+## Connectors (OpenRouter, Skylight, Google, Phone)
 - Connecting needs the user's own sign-in, so you can't do it from chat. Point them to
   **Settings > Connectors**, the card for the service, and **Connect**. Each step explains
   itself. Use `reference/connectors.md` to answer questions or troubleshoot.

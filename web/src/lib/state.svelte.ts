@@ -27,7 +27,7 @@ export const app = $state({
 	mealsVersion: 0,
 	spaces: [] as Space[],
 	listsVersion: 0,
-	/** True on the iPhone (reached through Tailscale); false on this computer. */
+	/** True on a phone (reached through Tailscale); false on this computer. */
 	remote: false,
 	/** The phone needs its PIN before anything else loads. */
 	needsPin: false,
@@ -46,8 +46,14 @@ export const app = $state({
 
 export type UpdateStatus = { state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error' | 'manual' | 'unavailable'; version?: string; percent?: number; error?: string; url?: string; current?: string };
 
-/** True when running as the Home Screen app (not a Safari tab). */
+/** True when running as the installed app (not a Safari or Chrome tab). */
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+
+/** An Android phone (Chrome installs the app and shows notifications its own way). */
+export const isAndroid = () => /Android/i.test(navigator.userAgent);
+
+/** "iPhone" on an iPhone, "phone" anywhere else, so wording matches the device in your hand. */
+export const phoneWord = () => (/iPhone/.test(navigator.userAgent) ? 'iPhone' : 'phone');
 
 /** The number on the Home Screen icon follows the reminders waiting. */
 export function updateBadge() {

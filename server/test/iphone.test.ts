@@ -26,9 +26,9 @@ const cli: TailscaleCli = async (args) => {
 };
 
 // Fake push service: records what was sent; endpoints containing "gone" answer 410.
-const pushed: { endpoint: string; payload: any }[] = [];
-const sender: PushSender = async (sub, payload) => {
-  pushed.push({ endpoint: sub.endpoint, payload: JSON.parse(payload) });
+const pushed: { endpoint: string; payload: any; urgent: boolean }[] = [];
+const sender: PushSender = async (sub, payload, _vapid, opts) => {
+  pushed.push({ endpoint: sub.endpoint, payload: JSON.parse(payload), urgent: !!opts?.urgent });
   return sub.endpoint.includes("gone") ? 410 : 201;
 };
 
@@ -72,7 +72,7 @@ test("before setup, the phone is told to finish setup on the computer", async ()
   assert.equal((await call("GET", "/api/health")).status, 403);
   const page = await call("GET", "/");
   assert.equal(page.status, 403);
-  assert.match(page.text, /Settings &gt; Connectors &gt; iPhone/);
+  assert.match(page.text, /Settings &gt; Connectors &gt; Phone/);
   // A remote request to any other host name is refused outright.
   assert.equal((await call("GET", "/api/health", { host: "evil.example" })).status, 421);
 });
@@ -95,6 +95,29 @@ test("setup wizard: turns on the private address, checks the PIN, shows a QR cod
   assert.equal(st.connected, true);
   assert.equal(st.account, `https://${HOST}`);
   assert.equal(st.detail, "No phones signed in yet");
+});
+
+test("setup wizard: Android gets Play Store, Chrome and Install app steps", async () => {
+  const c = app.connectors.get("iphone");
+  assert.equal(c.name, "Phone");
+  const first = c.steps()[0];
+  assert.equal(first.id, "kind");
+  assert.equal(first.inputs![0].value, "iphone");
+  assert.match((await c.submit("kind", { kind: "pixel" })).error!, /Pick iPhone or Android/);
+  const r = await c.submit("kind", { kind: "android" });
+  assert.equal(r.next, "computer");
+  const phone = r.steps!.find((s) => s.id === "phone")!;
+  assert.match(phone.title, /Android phone/);
+  assert.match(phone.body, /Chrome/);
+  assert.match(phone.link!.url, /play\.google\.com/);
+  const home = r.steps!.find((s) => s.id === "home")!;
+  assert.match(home.body, /Install app/);
+  assert.doesNotMatch(home.body, /Safari|Share/);
+  // Remembered, and switching back gives the iPhone steps again.
+  assert.equal(c.steps()[0].inputs![0].value, "android");
+  const back = await c.submit("kind", { kind: "iphone" });
+  assert.match(back.steps!.find((s) => s.id === "home")!.body, /Add to Home Screen/);
+  assert.match(back.steps!.find((s) => s.id === "phone")!.link!.url, /apps\.apple\.com/);
 });
 
 test("the phone needs the PIN for everything but the sign-in screen", async () => {
@@ -212,6 +235,8 @@ test("turning on notifications, then reminders go to the phone with a badge coun
   assert.equal(p.payload.title, "Backup failed");
   assert.match(p.payload.url, /^\/today\?nudge=\d+$/);
   assert.ok(p.payload.badge >= 1);
+  assert.equal(p.urgent, true, "reminders go out at high priority so a sleeping Android phone shows them");
+  assert.equal(p.payload.urgent, undefined, "the priority isn't part of what the phone shows");
   assert.equal(pushed.at(-1)!.payload.badge, app.reminders.active().length);
 
   // Turned off in Settings: nothing goes to the phone.
@@ -226,6 +251,7 @@ test("turning on notifications, then reminders go to the phone with a badge coun
   // The connector's Test button sends a test notification.
   const t = await app.connectors.get("iphone").test();
   assert.match(t.detail!, /Test notification sent to 1 phone/);
+  assert.equal(pushed.at(-1)!.urgent, false, "tests stay at normal priority");
 });
 
 test("a phone that removed the app stops getting notifications", async () => {

@@ -95,7 +95,7 @@ export const SCHEMA: Section[] = [
   ] },
   { id: "notifications", title: "Notifications", description: "How and when the assistant may interrupt you.", fields: [
     { path: "notifications.desktop", label: "Desktop pop-ups", type: "toggle" },
-    { path: "notifications.phonePush", label: "iPhone notifications", type: "toggle", help: "Needs the iPhone connector." },
+    { path: "notifications.phonePush", label: "Phone notifications", type: "toggle", help: "Needs the Phone connector." },
     { path: "notifications.sound", label: "Sound", type: "toggle" },
     { path: "notifications.quietStart", label: "Quiet hours start", type: "time" },
     { path: "notifications.quietEnd", label: "Quiet hours end", type: "time" },
