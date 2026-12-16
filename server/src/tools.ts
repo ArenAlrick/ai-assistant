@@ -6,6 +6,7 @@ import { SCHEMA } from "./settings.ts";
 import { plainError, type CalendarEvent } from "./skylight.ts";
 import { localDate } from "./time.ts";
 import { HOME_ID } from "./spaces.ts";
+import { QUESTIONS } from "./meal-prefs.ts";
 
 /** The list a tool call means: what it named, else this space's first list (Home: the weekly groceries). */
 function pickList(ctx: Ctx, ref: string | undefined, createIfMissing?: string): string {
@@ -213,6 +214,29 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
       ctx.app.reminders.resolve(Number(id), action);
       ctx.app.events.emit("nudges", {});
       return `Reminder ${id}: ${action}`;
+    },
+  },
+  {
+    def: {
+      name: "save_food_preference",
+      description: "Save an answer from the food interview so it shows in Food preferences on the Meals tab (it is also a memory). Use this instead of save_memory for interview answers. Questions: " + QUESTIONS.map((q) => `${q.id} = ${q.label}`).join("; ") + ". Use regular_nights for dinners that are always the same night.",
+      parameters: { type: "object", properties: {
+        question: { type: "string", enum: QUESTIONS.map((q) => q.id) },
+        answer: str("The answer in a few words. Replaces any earlier answer to the same question."),
+        regular_nights: { type: "array", description: "Replaces all regular nights", items: { type: "object", properties: {
+          day: { type: "integer", description: "0 = Sunday ... 6 = Saturday" }, meal: str("Dinner"), who: { type: "string", enum: ["everyone", "adults", "kids"] },
+        }, required: ["day", "meal"] } },
+      } },
+    },
+    run: (a, ctx) => {
+      if (!a.question && !Array.isArray(a.regular_nights)) return "Give a question and answer, or regular_nights.";
+      ctx.app.mealPrefs.update({
+        ...(a.question ? { answers: { [a.question]: String(a.answer ?? "") } } : {}),
+        ...(Array.isArray(a.regular_nights) ? { regular: a.regular_nights.map((r: any) => ({ day: r.day, meal: r.meal, who: r.who ?? "everyone" })) } : {}),
+        started: true,
+      });
+      ctx.app.events.emit("meals", {});
+      return a.question ? `Saved the ${a.question} answer to Food preferences.` : "Saved the regular nights.";
     },
   },
   {

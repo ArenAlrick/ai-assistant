@@ -22,6 +22,16 @@
 	let prepText = $state('');
 	let busyNight = $state('');
 
+	/** Hides the interview banner for good; the questions stay under Food preferences. */
+	async function hideInterview() {
+		try {
+			await api.post('/api/meals/preferences', { started: true });
+			await load();
+		} catch (e) {
+			toast((e as Error).message);
+		}
+	}
+
 	async function load() {
 		ov = await api.get('/api/meals/overview');
 	}
@@ -252,7 +262,10 @@
 				<strong>Start with the food interview</strong>
 				<p class="small muted">About 15 quick questions (favorite dinners, the kids' safe foods, regular nights like Sunday pizza) so plans fit your family. You can change any answer later.</p>
 			</div>
-			<button class="primary" onclick={() => (interview = true)}>Start the interview</button>
+			<div class="row">
+				<button class="ghost" onclick={hideInterview} title="Already answered these? Hide this for good. The interview stays under Food preferences.">I've done this</button>
+				<button class="primary" onclick={() => (interview = true)}>Start the interview</button>
+			</div>
 		</div>
 	{/if}
 

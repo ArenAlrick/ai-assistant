@@ -15,6 +15,7 @@
 	let answers = $state<Record<string, string>>({});
 	let saved = $state<Record<string, string>>({});
 	let regular = $state<Regular[]>([]);
+	let fromChat = $state<{ id: number; subject: string; content: string }[]>([]);
 	let step = $state(0); // interview: 0 = regular nights, then one per question
 	let dlg = $state<HTMLDialogElement>();
 
@@ -24,6 +25,7 @@
 		answers = { ...p.answers };
 		saved = { ...p.answers };
 		regular = p.regular;
+		fromChat = p.fromChat ?? [];
 		if (mode === 'interview') dlg?.showModal();
 	});
 	const groups = $derived([...new Set(questions.map((q) => q.group))]);
@@ -99,6 +101,13 @@
 				</div>
 			</section>
 		{/each}
+		{#if fromChat.length}
+			<section>
+				<h3>Saved from chat</h3>
+				<p class="small muted">Food notes from your conversations. Plans use these too. Change or remove them on the <a href="/memory">Memory tab</a>.</p>
+				<ul class="chat-notes">{#each fromChat as n (n.id)}<li>{n.content}{#if n.subject === 'kids meals'}<span class="small muted kid-tag">(kids)</span>{/if}</li>{/each}</ul>
+			</section>
+		{/if}
 	</div>
 {:else}
 	<dialog bind:this={dlg} onclose={onclose} aria-labelledby="fi-title">
@@ -127,6 +136,8 @@
 
 <style>
 	h3 { margin: 0 0 0.3rem; }
+	.chat-notes { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+	.kid-tag { margin-left: 0.35rem; }
 	h2 { margin: 0; }
 	.tight { gap: 0.4rem; }
 	.regular { flex-wrap: nowrap; }

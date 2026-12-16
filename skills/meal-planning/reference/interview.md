@@ -1,8 +1,10 @@
 # Food interview (one-time, then refreshed every few months)
 
-Ask conversationally, one or two at a time. Save each answer as a memory. The Meals tab has the
-same questions as a guided interview (server/src/meal-prefs.ts); keep the two in step.
-Also ask about regular nights ("pizza every Sunday") and set them in Food preferences on the Meals tab.
+Ask conversationally, one or two at a time. Save each answer with `save_food_preference` (its
+question ids match questions 1 to 14 below), so it shows in Food preferences on the Meals tab and is a
+memory too. The Meals tab has the same questions as a guided interview (server/src/meal-prefs.ts);
+keep the two in step. Also ask about regular nights ("pizza every Sunday") and save them with
+`save_food_preference`'s regular_nights. Logistics answers (15) go in with `save_memory`.
 
 ## Household
 1. Who eats dinner at home on weeknights? Any nights out regularly?
