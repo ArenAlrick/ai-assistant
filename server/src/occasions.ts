@@ -15,8 +15,12 @@ export type Occasion = {
   detail: string;         // "turns 9", "12th anniversary", couples holiday...
   planningHint: string;
   once: boolean;          // a one-time plan (drops off once its date has passed)
-  plan: { status: string; notes: string; checklist: { text: string; done: boolean }[]; budget: string };
+  plan: { status: string };  // the planning work itself (tasks, notes, budget) lives in the occasion's space
 };
+
+export type PlanStatus = "not_started" | "planning" | "ready" | "skipped";
+/** A plan's old checklist, notes and budget, kept from before they moved into spaces. */
+export type LegacyPlan = { key: string; year: number; status: string; notes: string; checklist: { text: string; done: boolean }[]; budget: string };
 
 export const slug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -92,22 +96,37 @@ export class Occasions {
     this.db.run("DELETE FROM occasions WHERE key=?", key);
   }
 
-  getPlan(key: string, year: number) {
-    const r = this.db.get("SELECT * FROM plans WHERE occasion_key=? AND year=?", key, year);
-    return r
-      ? { status: r.status as string, notes: r.notes as string, checklist: JSON.parse(r.checklist), budget: r.budget as string }
-      : { status: "not_started", notes: "", checklist: [], budget: "" };
+  getPlan(key: string, year: number): { status: string } {
+    const r = this.db.get("SELECT status FROM plans WHERE occasion_key=? AND year=?", key, year);
+    return { status: (r?.status as string) ?? "not_started" };
   }
-  updatePlan(key: string, year: number, patch: Partial<{ status: string; notes: string; checklist: { text: string; done: boolean }[]; budget: string }>): void {
-    const cur = this.getPlan(key, year);
-    const next = { ...cur, ...patch };
-    if (!["not_started", "planning", "ready", "skipped"].includes(next.status)) throw new Error("status must be not_started, planning, ready or skipped");
+  /** Plans carry only their status (it drives the reminders); the planning work lives in the occasion's space. */
+  updatePlan(key: string, year: number, patch: { status?: string }): void {
+    const status = patch.status ?? this.getPlan(key, year).status;
+    if (!["not_started", "planning", "ready", "skipped"].includes(status)) throw new Error("status must be not_started, planning, ready or skipped");
     this.db.run(
-      `INSERT INTO plans(occasion_key, year, status, notes, checklist, budget, updated_at) VALUES(?,?,?,?,?,?,?)
-       ON CONFLICT(occasion_key, year) DO UPDATE SET status=excluded.status, notes=excluded.notes,
-         checklist=excluded.checklist, budget=excluded.budget, updated_at=excluded.updated_at`,
-      key, year, next.status, next.notes, JSON.stringify(next.checklist), next.budget, nowIso(),
+      `INSERT INTO plans(occasion_key, year, status, updated_at) VALUES(?,?,?,?)
+       ON CONFLICT(occasion_key, year) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at`,
+      key, year, status, nowIso(),
     );
+  }
+  /** Plans that still have a checklist, notes or a budget from before planning moved into spaces. */
+  legacyPlans(): LegacyPlan[] {
+    return this.db.all("SELECT * FROM plans WHERE checklist NOT IN ('', '[]') OR notes<>'' OR budget<>'' ORDER BY year, occasion_key").map((r) => ({
+      key: r.occasion_key, year: r.year, status: r.status, notes: r.notes ?? "", budget: r.budget ?? "",
+      checklist: (() => { try { return JSON.parse(r.checklist) ?? []; } catch { return []; } })(),
+    }));
+  }
+  /** The name and month-day of an occasion, also one that's no longer upcoming in a given year. */
+  describe(key: string, today: Ymd): { name: string; m: number; d: number } | undefined {
+    const o = this.upcoming(today).find((x) => x.key === key);
+    if (o) return { name: o.name, m: o.date.m, d: o.date.d };
+    const row = this.db.get("SELECT name, date FROM occasions WHERE key=?", key);
+    if (row) {
+      const [m, d] = (row.date as string).split("-").map(Number);
+      return { name: row.name, m, d };
+    }
+    return undefined;
   }
 
   /** Every occasion's next date, soonest first. */
@@ -154,10 +173,11 @@ export class Occasions {
     return out.sort((a, b) => a.daysLeft - b.daysLeft || a.name.localeCompare(b.name));
   }
 
-  summaryForPrompt(today: Ymd, horizonDays = 90): string {
+  /** `extra` adds what's in the occasion's space (for example its open tasks). */
+  summaryForPrompt(today: Ymd, horizonDays = 90, extra: (o: Occasion) => string = () => ""): string {
     return this.upcoming(today)
       .filter((o) => o.daysLeft <= horizonDays)
-      .map((o) => `- ${o.name} (${o.key}) on ${ymdStr(o.date)}, ${o.daysLeft} days away${o.detail ? `, ${o.detail}` : ""}; plan: ${o.plan.status}${o.plan.notes ? ` (${o.plan.notes.slice(0, 120)})` : ""}`)
+      .map((o) => `- ${o.name} (${o.key}) on ${ymdStr(o.date)}, ${o.daysLeft} days away${o.detail ? `, ${o.detail}` : ""}; plan: ${o.plan.status}${extra(o)}`)
       .join("\n");
   }
 }

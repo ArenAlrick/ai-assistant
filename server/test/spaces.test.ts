@@ -10,6 +10,7 @@ import { MIGRATIONS } from "../src/db.ts";
 import { MemorySecrets } from "../src/secrets.ts";
 import { HOME_ID } from "../src/spaces.ts";
 import { runTool } from "../src/tools.ts";
+import { localDate } from "../src/time.ts";
 
 let app: App;
 const make = (dbPath = ":memory:") =>
@@ -98,8 +99,8 @@ test("chat tools: Home files items into a space's list; a space chat defaults to
 test("starting to plan an occasion gives it a space", () => {
   const key = app.occasions.upsertOccasion({ name: "Test day", kind: "custom", date: "11-20" });
   const year = app.occasions.upcoming({ y: 2027, m: 1, d: 1 }).find((o) => o.key === key)!.date.y;
-  assert.equal(app.updatePlan(key, year, { notes: "maybe" }), undefined, "not started: no space yet");
-  const sp = app.updatePlan(key, year, { status: "planning", notes: "cake" })!;
+  assert.equal(app.updatePlan(key, year, {}), undefined, "not started: no space yet");
+  const sp = app.updatePlan(key, year, { status: "planning" })!;
   assert.equal(sp.name, "Test day");
   assert.equal(sp.occasionKey, key);
   assert.equal(app.updatePlan(key, year, { status: "ready" })!.id, sp.id, "same space next time");
@@ -109,6 +110,71 @@ test("starting to plan an occasion gives it a space", () => {
   const mine = app.spaces.create({ name: "Other day" });
   assert.equal(app.updatePlan(key2, year, { status: "planning" })!.id, mine.id);
   assert.equal(app.spaces.get(mine.id)!.date, `${year}-11-21`);
+});
+
+test("a plan's tasks, notes and budget live in its space", async () => {
+  const key = app.occasions.upsertOccasion({ name: "Pat's party", kind: "custom", date: "11-20" });
+  const today = () => localDate(new Date(), app.settings.get().general.timezone);
+  const year = app.occasions.upcoming(today()).find((o) => o.key === key)!.date.y;
+  assert.equal(app.planSpace(key, year), undefined);
+
+  // The assistant adds tasks, a note and a budget: the space is made and gets them all.
+  const out = await tool("update_occasion_plan", { occasion_key: key, add_tasks: ["Order cake", "Invite friends"], note: "Theme: dinosaurs", budget: "$150" });
+  assert.match(out, /To do/);
+  const sp = app.planSpace(key, year)!;
+  assert.equal(sp.budget, "$150");
+  assert.equal(app.occasions.getPlan(key, year).status, "planning");
+  const todo = app.todoList(sp, false)!;
+  assert.deepEqual(app.lists.items(todo).map((i) => i.text), ["Order cake", "Invite friends"]);
+  assert.ok(app.memory.list({ spaceId: sp.id }).some((m) => m.content === "Theme: dinosaurs"));
+  await tool("update_occasion_plan", { occasion_key: key, complete_tasks: ["order cake"] });
+  assert.deepEqual(app.lists.items(todo).map((i) => i.text), ["Invite friends"]);
+  assert.match(app.planPromptExtra(app.occasions.upcoming(today()).find((o) => o.key === key)!), /to do: Invite friends/);
+
+  // Next year's space offers last year's To do list, unchecked.
+  const next = app.updatePlan(key, year + 1, { status: "planning" })!;
+  assert.notEqual(next.id, sp.id);
+  assert.deepEqual(app.lastYearTodo(key, year + 1), { year, count: 2 });
+  assert.deepEqual(app.copyLastYearTodo(key, year + 1).sort(), ["Invite friends", "Order cake"]);
+  assert.equal(app.lists.items(app.todoList(next, false)!).length, 2, "all unchecked");
+  assert.equal(app.lastYearTodo(key, year + 1), undefined, "offered only while the list is empty");
+
+  // Removing the plan archives its spaces rather than deleting them.
+  app.removeOccasion(key);
+  assert.equal(app.spaces.get(sp.id)!.archived, true);
+  assert.equal(app.spaces.get(next.id)!.archived, true);
+  assert.equal(app.lists.items(todo, true).length, 2, "lists are kept");
+});
+
+test("plans' old checklists, notes and budgets move into their spaces once", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "plans-mig-")), "a.db");
+  // A database as it was before planning moved into spaces (schema version 7).
+  const raw = new DatabaseSync(path);
+  for (const sql of MIGRATIONS.slice(0, 7)) raw.exec(sql);
+  raw.exec("PRAGMA user_version=7");
+  raw.exec("INSERT INTO occasions(key, name, kind, date) VALUES('custom:game-night', 'Game night', 'custom', '03-14')");
+  raw.exec(`INSERT INTO plans(occasion_key, year, status, notes, checklist, budget, updated_at) VALUES
+    ('custom:game-night', 2027, 'planning', 'Bring snacks
+Ask Robin', '[{"text":"Buy dice","done":true},{"text":"Pick games","done":false}]', '$40', '2027-01-01T00:00:00Z'),
+    ('custom:gone-day', 2026, 'ready', 'Old notes', '[]', '', '2026-01-01T00:00:00Z'),
+    ('holiday:christmas', 2027, 'not_started', '', '[]', '', '2027-01-01T00:00:00Z')`);
+  raw.close();
+  const again = make(path);
+  const sp = again.planSpace("custom:game-night", 2027)!;
+  assert.equal(sp.name, "Game night");
+  assert.equal(sp.date, "2027-03-14");
+  assert.equal(sp.budget, "$40");
+  const todo = again.todoList(sp, false)!;
+  assert.deepEqual(again.lists.items(todo, true).map((i) => [i.text, !!i.done]), [["Pick games", false], ["Buy dice", true]]);
+  assert.deepEqual(again.memory.list({ spaceId: sp.id }).map((m) => m.content), ["Plan notes: Bring snacks\nAsk Robin"]);
+  assert.equal(again.occasions.getPlan("custom:game-night", 2027).status, "planning", "status stays with the plan");
+  // A plan whose occasion is gone still keeps its notes, in a space of its own.
+  const gone = again.planSpace("custom:gone-day", 2026)!;
+  assert.equal(gone.name, "Gone day");
+  assert.equal(again.memory.list({ spaceId: gone.id })[0].content, "Plan notes: Old notes");
+  assert.equal(again.planSpace("holiday:christmas", 2027), undefined, "nothing to move: no space");
+  assert.equal(again.movePlansToSpaces(), 0, "only once");
+  again.stop();
 });
 
 test("migration keeps an older database's grocery list in Home", () => {
