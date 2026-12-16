@@ -195,7 +195,7 @@
 				<p>The assistant is restarting with the backup. This page reloads on its own.</p>
 			{:else}
 				<h2>Almost done</h2>
-				<p>The backup is ready. Restart the assistant to finish: close it and open it again from the app menu, or run <code>./start-assistant.sh</code>.</p>
+				<p>The backup is ready. Restart the assistant to finish: choose Quit from its icon by the clock, then open it again from the app menu.</p>
 			{/if}
 		</div>
 	</div>

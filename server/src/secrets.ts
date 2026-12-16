@@ -1,11 +1,16 @@
-// Secrets (API keys, passwords, OAuth tokens) live in the system keyring via `secret-tool`
-// (GNOME Keyring on Zorin/Ubuntu). If the keyring is unavailable, they fall back to a file
-// readable only by you. Secrets are never written to the database or the repo.
+// Secrets (API keys, passwords, OAuth tokens) live in the system's protected storage:
+// - Linux: the keyring via `secret-tool` (GNOME Keyring on Zorin/Ubuntu), as it always has.
+// - Windows and Mac, in the desktop app: the app encrypts them with the system's own protection
+//   (Windows' per-user encryption, the Mac Keychain) and keeps only the encrypted copy on disk.
+// If none of that is available, they fall back to a file readable only by you.
+// Secrets are never written to the database or the repo.
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { APP_ID, CONFIG_DIR } from "./config.ts";
+import { askDesktop, inDesktopApp } from "./desktop.ts";
+import { IS_LINUX } from "./platform.ts";
 
 const run = promisify(execFile);
 const FALLBACK = join(CONFIG_DIR, "secrets.json");
@@ -58,6 +63,19 @@ class KeyringStore implements SecretStore {
   }
 }
 
+/** The desktop app keeps them, encrypted with the system's protection (Windows and Mac). */
+export class DesktopStore implements SecretStore {
+  async get(name: string) {
+    return (await askDesktop<string | null>("secret", { op: "get", name })) ?? null;
+  }
+  async set(name: string, value: string) {
+    await askDesktop("secret", { op: "set", name, value });
+  }
+  async delete(name: string) {
+    await askDesktop("secret", { op: "delete", name });
+  }
+}
+
 /** In-memory store for tests. */
 export class MemorySecrets implements SecretStore {
   data = new Map<string, string>();
@@ -70,6 +88,8 @@ export async function openSecretStore(): Promise<SecretStore> {
   // setup.sh picks the backend once and records it, so secrets never get split between stores.
   if (process.env.ASSISTANT_SECRETS === "file") return new FileStore();
   if (process.env.ASSISTANT_SECRETS === "keyring") return new KeyringStore();
+  if (process.env.ASSISTANT_SECRETS === "desktop" && inDesktopApp()) return new DesktopStore();
+  if (!IS_LINUX) return inDesktopApp() ? new DesktopStore() : new FileStore();
   try {
     await run("secret-tool", ["--version"]).catch(async () => run("which", ["secret-tool"]));
     // A round trip proves the keyring is unlocked and usable (it may not be in a headless session).

@@ -57,8 +57,10 @@
 		wizard.error = '';
 		try {
 			const r = await api.post(`/api/connectors/${wizard.conn.id}/submit`, { step: stepId ?? step.id, inputs: stepId ? {} : wizard.inputs });
-			if (r.error) wizard.error = r.error;
-			else if (r.done) {
+			if (r.error) {
+				wizard.error = r.error;
+				if (r.steps) wizard.conn = { ...wizard.conn, steps: r.steps }; // e.g. a Download button appears
+			} else if (r.done) {
 				wizard.done = r.message ?? 'Connected.';
 				await load();
 			} else if (r.next) {

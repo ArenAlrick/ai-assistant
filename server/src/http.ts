@@ -14,6 +14,7 @@ import { describeShare } from "./netshare.ts";
 import { SCHEMA } from "./settings.ts";
 import { plainError } from "./skylight.ts";
 import { focusDesktopWindow, openDesktopWindow } from "./system.ts";
+import { askDesktop, inDesktopApp, tellDesktop } from "./desktop.ts";
 import { localDate, ymdStr } from "./time.ts";
 import { clearedCookie, PIN_LENGTH, readCookie, SESSION_COOKIE, sessionCookie, type Device } from "./remote.ts";
 
@@ -71,7 +72,39 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     connectors: (await app.connectors.describe()).map((c) => ({ id: c.id, name: c.name, connected: c.status.connected })),
     usage: app.spending.thisMonth(), nudges: app.reminders.active(), grocery: app.lists.items("grocery"),
     conversationId: app.assistant.currentConversation(), spaces: app.spaces.list(),
+    system: { platform: process.platform, desktopApp: inDesktopApp(), version: opts.version },
+    welcome: remote ? false : await needsWelcome(),
   }));
+
+  // --- welcome wizard (a new install: name, time zone and OpenRouter key, then the interview) ---
+  async function needsWelcome(): Promise<boolean> {
+    if (app.db.getKv("welcome:done", false)) return false;
+    const named = !!app.settings.get().general.userName.trim();
+    const keyed = !!(await app.secrets.get("openrouter_api_key").catch(() => null));
+    if (named && keyed) {
+      app.db.setKv("welcome:done", true); // an install from before the wizard existed
+      return false;
+    }
+    return true;
+  }
+  route("POST", "/api/welcome/about", ({ body, remote }) => {
+    if (remote) throw new HttpError(403, "Finish the welcome on the computer.");
+    const userName = String(body?.userName ?? "").trim().slice(0, 80);
+    if (!userName) throw new HttpError(400, "Enter your name.");
+    const tz = String(body?.timezone ?? "").trim();
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    } catch {
+      throw new HttpError(400, "Pick a time zone from the list.");
+    }
+    app.settings.update({ "general.userName": userName, "general.assistantName": String(body?.assistantName ?? "").trim().slice(0, 40), "general.timezone": tz });
+    return { ok: true };
+  });
+  route("POST", "/api/welcome/done", ({ remote }) => {
+    if (remote) throw new HttpError(403, "Finish the welcome on the computer.");
+    app.db.setKv("welcome:done", true);
+    return { ok: true };
+  });
 
   // --- chat (each space has its own running conversation) ---
   route("GET", "/api/chat", ({ query }) => {
@@ -477,6 +510,18 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     if (focus === "focused") return { method: "focused" };
     if (app.events.appWindowCount > 0) return (app.events.emit("attention", {}), { method: "already-open" });
     return openDesktopWindow(`http://127.0.0.1:${opts.port}`);
+  });
+  // Updates, in the installed desktop app: where things stand, check now, and restart to install.
+  route("GET", "/api/desktop/updates", async () => (inDesktopApp() ? askDesktop("updateStatus") : { state: "unavailable" }));
+  route("POST", "/api/desktop/updates/check", async () => {
+    if (!inDesktopApp()) throw new HttpError(400, "Updates come through the desktop app. This copy was installed with setup.sh: run git pull and ./setup.sh to update.");
+    return askDesktop("checkUpdates", {}, 60_000);
+  });
+  route("POST", "/api/desktop/updates/install", ({ remote }) => {
+    if (remote) throw new HttpError(403, "Install updates on the computer.");
+    if (!inDesktopApp()) throw new HttpError(400, "Not running in the desktop app.");
+    tellDesktop({ type: "installUpdate" });
+    return { ok: true };
   });
   // Used by start-assistant.sh when the window is open but can't be raised: the window flashes its title.
   route("POST", "/api/desktop/attention", () => (app.events.emit("attention", {}), { ok: true, appWindows: app.events.appWindowCount }));

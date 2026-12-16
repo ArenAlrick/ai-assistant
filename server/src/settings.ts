@@ -19,7 +19,7 @@ export const FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash";
 
 export function defaultSettings() {
   return {
-    general: { assistantName: "", userName: "", timezone: "America/Detroit", openWindowAtLogin: true },
+    general: { assistantName: "", userName: "", timezone: "America/Detroit", startAtLogin: true, openWindowAtLogin: false },
     appearance: { theme: "system", density: "roomy", textScale: 100, palette: "provence" },
     notifications: { desktop: true, phonePush: false, sound: false, quietStart: "20:00", quietEnd: "07:00", maxPerDay: 10, snoozeHours: 24 },
     occasions: {
@@ -84,7 +84,8 @@ export const SCHEMA: Section[] = [
     { path: "general.assistantName", label: "Assistant name", type: "text", help: "What the assistant calls itself. Leave empty to pick later." },
     { path: "general.userName", label: "Your name", type: "text" },
     { path: "general.timezone", label: "Time zone", type: "text", help: "IANA name, e.g. America/Detroit" },
-    { path: "general.openWindowAtLogin", label: "Open the desktop window at login", type: "toggle" },
+    { path: "general.startAtLogin", label: "Start the assistant when you log in", type: "toggle", help: "It runs quietly by the clock so reminders still come. Desktop app only." },
+    { path: "general.openWindowAtLogin", label: "Open the window at login", type: "toggle", help: "Off: it starts hidden by the clock; click its icon to open it." },
   ] },
   { id: "appearance", title: "Appearance", description: "Theme, colors and spacing.", fields: [
     { path: "appearance.theme", label: "Theme", type: "select", options: [{ value: "system", label: "Follow system" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }] },

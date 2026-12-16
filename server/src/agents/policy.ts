@@ -1,6 +1,6 @@
 // Rules for the commands coding agents may run. These are guard rails on the command text; the real
 // fence is the sandbox (see sandbox.ts), which makes everything outside the job's folder read-only.
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
 
 export type CommandMode = "free" | "installs" | "every";
@@ -23,18 +23,52 @@ const INSTALL = /(^|[\s;&|(`])(npm\s+(i|install|add|ci)|pnpm\s+(i|install|add)|y
 
 /** Paths that are fine to name even though they are outside the project (tools and throwaway space). */
 const READ_OK = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/etc", "/dev/null", "/dev/stdout", "/dev/stderr", "/tmp", "/proc/self"];
+/** The same on a Mac: system tools, Homebrew and the per-user temp folders. */
+const READ_OK_MAC = [...READ_OK, "/System", "/Library", "/Applications", "/private/tmp", "/private/var/folders", "/var/folders", "/opt/homebrew"];
+/** Git Bash's own folders on Windows (they live inside Git's install folder). */
+const GIT_BASH_OK = ["/usr", "/bin", "/tmp", "/dev", "/etc", "/proc", "/mingw64", "/mingw32"];
 
-/** Does the command name a path outside the project folder (other than tools and /tmp)? */
-export function outsidePath(cmd: string, workdir: string): string | null {
-  const home = homedir();
+/** Does the command name a path outside the project folder (other than tools and temp space)? */
+export function outsidePath(cmd: string, workdir: string, platform: NodeJS.Platform = process.platform, home = homedir()): string | null {
+  if (platform === "win32") return outsidePathWindows(cmd, workdir, home);
+  const ok = platform === "darwin" ? READ_OK_MAC : READ_OK;
   const tokens = cmd.match(/(?:^|[\s=<>'"(])((?:~|\.\.|\/)[^\s'";|&)<>]*)/g) ?? [];
   for (const raw of tokens) {
     const t = raw.replace(/^[\s=<>'"(]/, "");
     if (/^\/\//.test(t) || /^\/[a-z]+:/i.test(t)) continue; // URLs and regex-ish fragments
     const abs = t.startsWith("~") ? resolve(home, t.slice(1).replace(/^\//, "")) : isAbsolute(t) ? resolve(t) : resolve(workdir, t);
-    if (READ_OK.some((p) => abs === p || abs.startsWith(p + "/"))) continue;
+    if (ok.some((p) => abs === p || abs.startsWith(p + "/"))) continue;
     const rel = relative(workdir, abs);
     if (rel.startsWith("..") || isAbsolute(rel)) return t;
+  }
+  return null;
+}
+
+/**
+ * Windows, where commands run in Git Bash: paths can be written C:\\x, C:/x or /c/x, and Git Bash's
+ * own folders (/usr, /tmp) are fine. Anything else outside the project, or in the home folder, asks.
+ */
+function outsidePathWindows(cmd: string, workdir: string, home: string): string | null {
+  const W = win32;
+  const env = process.env;
+  const ok = [env.ProgramFiles, env["ProgramFiles(x86)"], env.SystemRoot, env.TEMP, env.TMP].filter(Boolean).map((p) => W.resolve(p!).toLowerCase());
+  const tokens = cmd.match(/(?:^|[\s=<>'"(])((?:~|\.\.|\/|[A-Za-z]:[\\/]|%USERPROFILE%|\$HOME|\$USERPROFILE)[^\s'";|&)<>]*)/gi) ?? [];
+  for (const raw of tokens) {
+    const t = raw.replace(/^[\s=<>'"(]/, "");
+    if (/^\/\//.test(t)) continue; // URLs
+    let abs: string;
+    const drive = t.match(/^\/([a-zA-Z])(\/.*)?$/);
+    if (drive) abs = W.resolve(`${drive[1].toUpperCase()}:\\`, (drive[2] ?? "").replace(/^\//, ""));
+    else if (t.startsWith("/")) {
+      if (GIT_BASH_OK.some((p) => t === p || t.startsWith(p + "/"))) continue;
+      if (/^\/[a-z]+:/i.test(t)) continue; // regex-ish fragments
+      return t;
+    } else if (/^(~|%USERPROFILE%|\$HOME|\$USERPROFILE)/i.test(t)) abs = W.resolve(home, t.replace(/^(~|%USERPROFILE%|\$HOME|\$USERPROFILE)[\\/]?/i, ""));
+    else abs = W.resolve(workdir, t);
+    const lower = abs.toLowerCase();
+    if (ok.some((p) => lower === p || lower.startsWith(p + "\\"))) continue;
+    const rel = W.relative(W.resolve(workdir), abs);
+    if (rel.startsWith("..") || W.isAbsolute(rel)) return t;
   }
   return null;
 }

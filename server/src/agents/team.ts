@@ -9,6 +9,7 @@ import { DATA_DIR } from "../config.ts";
 import { nowIso, type Row } from "../db.ts";
 import type { ChatMessage, ToolDef } from "../llm/openrouter.ts";
 import { checkCommand, type CommandMode } from "./policy.ts";
+import { findBash, onPath } from "../platform.ts";
 import * as gh from "./github.ts";
 import {
   addWorktree, allowedRoots, branchExists, changedFiles, checkProjectPath, commit, createProject, currentBranch, git, listProjects, removeWorktree, run, runCommand, sandboxAvailable, slugify,
@@ -81,7 +82,7 @@ export class CodingTeam {
     return listProjects(this.settings().folders);
   }
   status() {
-    return { sandbox: sandboxAvailable(), running: this.active, folders: this.settings().folders };
+    return { sandbox: sandboxAvailable(), running: this.active, folders: this.settings().folders, git: onPath("git"), bash: findBash() !== null, platform: process.platform };
   }
   /** Resolves when no job is running (for tests). */
   whenIdle(): Promise<void> {

@@ -1,0 +1,61 @@
+# Installers for Linux (.deb), Windows (NSIS .exe) and Mac (.dmg and .zip), built by GitHub on every merge
+# (see .github/workflows/release.yml). Not code-signed yet, so Windows and Mac warn once on install.
+appId: com.arenalrick.aiassistant
+productName: AI Assistant
+copyright: Copyright © ArenAlrick
+directories:
+  app: app
+  output: dist
+  buildResources: build
+asar: false # the service runs scripts and reads skills from these folders as ordinary files
+artifactName: AI-Assistant-${version}-${os}-${arch}.${ext}
+publish:
+  provider: github
+  owner: ArenAlrick
+  repo: ai-assistant
+  releaseType: release
+linux:
+  target: deb
+  executableName: ai-assistant
+  syncDesktopName: true
+  category: Utility
+  synopsis: A personal, always-on AI assistant
+  maintainer: ArenAlrick <ArenAlrick@users.noreply.github.com>
+deb:
+  # Electron's own needs, plus: secret-tool (passwords in the keyring), gio and gvfs (network backups),
+  # git and bubblewrap (the coding team and its sandbox).
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libsecret-tools
+  recommends:
+    - libglib2.0-bin
+    - gvfs-backends
+    - git
+    - bubblewrap
+    - libappindicator3-1
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  runAfterFinish: true
+  createDesktopShortcut: true
+  shortcutName: AI Assistant
+mac:
+  target:
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  category: public.app-category.productivity
+  identity: null # not signed yet

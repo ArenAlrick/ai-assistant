@@ -5,7 +5,8 @@ import QRCode from "qrcode";
 import type { Connector, ConnectorStatus, SubmitResult, WizardStep } from "./connectors.ts";
 import type { Push } from "./push.ts";
 import { PIN_LENGTH, SESSION_DAYS, type RemoteAccess } from "./remote.ts";
-import type { Tailscale } from "./tailscale.ts";
+import { IS_LINUX } from "./platform.ts";
+import { TAILSCALE_DOWNLOAD, type Tailscale } from "./tailscale.ts";
 
 const APP_STORE = "https://apps.apple.com/app/tailscale/id1470499037";
 
@@ -30,14 +31,21 @@ export class IphoneConnector implements Connector {
 
   steps(): WizardStep[] {
     const url = this.tailscale.last?.url;
+    const installed = this.tailscale.last?.installed ?? true;
+    const setup = installed
+      ? "Tailscale is on this computer. Make sure it's signed in, then choose **Turn on** to give the app its private HTTPS address (iPhone notifications only work over HTTPS)."
+      : IS_LINUX
+        ? "First put Tailscale on this computer. Open a terminal and run these, following the sign-in link the second one shows (Google, Apple or Microsoft accounts all work):\n\n`curl -fsSL https://tailscale.com/install.sh | sh`\n\n`sudo tailscale up`\n\n`sudo tailscale set --operator=$USER`\n\nThen choose **Turn on**."
+        : "First put Tailscale on this computer: choose **Download Tailscale**, install it, open it and sign in (Google, Apple or Microsoft accounts all work; you make a free account the first time). Then come back and choose **Turn on**.";
     return [
       {
         id: "computer",
         title: "Give the app a private address",
         body: [
           "Your iPhone reaches the assistant through **Tailscale**, a free private network between your own devices. Nothing is opened to the internet: only phones and computers signed in to your Tailscale account can see the app, and they still need the PIN.",
-          "`./setup.sh` installed Tailscale and signed this computer in. Choose **Turn on** to give the app its private HTTPS address (iPhone notifications only work over HTTPS).",
+          setup,
         ].join("\n\n"),
+        link: installed || IS_LINUX ? undefined : { label: "Download Tailscale", url: TAILSCALE_DOWNLOAD },
         submitLabel: "Turn on",
       },
       {
@@ -80,8 +88,8 @@ export class IphoneConnector implements Connector {
   async submit(stepId: string, inputs: Record<string, string>): Promise<SubmitResult> {
     if (stepId === "computer") {
       const s = await this.tailscale.state();
-      if (!s.installed) return { error: "Tailscale isn't installed on this computer. Run ./setup.sh again; it installs Tailscale and signs this computer in." };
-      if (!s.running) return { error: "Tailscale is installed but not signed in. Run ./setup.sh again and follow the sign-in link it shows." };
+      if (!s.installed) return { error: "Tailscale isn't installed on this computer yet. Install it as the step above says, then choose Turn on again.", steps: this.steps() };
+      if (!s.running) return { error: IS_LINUX ? "Tailscale is installed but not signed in. Open a terminal, run: sudo tailscale up  and follow the sign-in link it shows." : "Tailscale is installed but not signed in. Open the Tailscale app and sign in, then try again.", steps: this.steps() };
       if (!s.serving) {
         const r = await this.tailscale.serve();
         if (!r.ok) return { error: r.link ? `${r.error} ${r.link}` : r.error };

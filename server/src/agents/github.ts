@@ -9,7 +9,7 @@ export type GhStatus = { installed: boolean; signedIn: boolean; login?: string; 
 
 export async function ghStatus(): Promise<GhStatus> {
   const v = await run("gh", ["--version"], { cwd: homedir(), timeoutMs: 10_000 });
-  if (v.code === 127) return { installed: false, signedIn: false, error: "The GitHub CLI isn't installed. Run ./setup.sh again to install it." };
+  if (v.code === 127) return { installed: false, signedIn: false, error: `The GitHub CLI isn't installed. ${process.platform === "linux" ? "Install it with: sudo apt install gh" : "Download it from cli.github.com, then try again."}` };
   const u = await run("gh", ["api", "user", "--jq", ".login"], { cwd: homedir(), timeoutMs: 20_000 });
   if (u.code === 0 && u.output.trim()) return { installed: true, signedIn: true, login: u.output.trim() };
   return { installed: true, signedIn: false };
@@ -44,7 +44,7 @@ export function startDeviceLogin(): Promise<DeviceLogin> {
     });
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("error", (e) => rejectStart(new Error((e as NodeJS.ErrnoException).code === "ENOENT" ? "The GitHub CLI isn't installed. Run ./setup.sh again to install it." : String(e))));
+    child.on("error", (e) => rejectStart(new Error((e as NodeJS.ErrnoException).code === "ENOENT" ? "The GitHub CLI isn't installed. Download it from cli.github.com (on Linux: sudo apt install gh)." : String(e))));
     child.on("close", () => { if (!started) rejectStart(new Error(`GitHub sign-in didn't start: ${output.slice(0, 300)}`)); });
     setTimeout(() => { if (!started) { child.kill(); rejectStart(new Error("GitHub sign-in didn't start in time. Try again.")); } }, 30_000);
   });

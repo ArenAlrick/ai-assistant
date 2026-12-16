@@ -3,16 +3,17 @@
 	// Step 1 picks the type, step 2 asks for the details, and "Test and save" only saves once a test
 	// file has been written, read back and removed.
 	import { api } from '#lib/api.ts';
+	import { app } from '#lib/state.svelte.ts';
 
 	type Kind = 'smb' | 'nfs' | 'sftp';
 	type Config = { kind: Kind; server: string; share: string; folder: string; user: string; domain: string; port: number | null };
 	let { current = null, hasPassphrase = false, onclose, onsaved }: { current?: Config | null; hasPassphrase?: boolean; onclose: () => void; onsaved: () => void } = $props();
 
-	const KINDS: { kind: Kind; title: string; body: string }[] = [
+	const KINDS: { kind: Kind; title: string; body: string }[] = ([
 		{ kind: 'smb', title: 'SMB (Windows file sharing)', body: 'Most NAS boxes (Synology, QNAP, TrueNAS), Windows PCs, and Macs with file sharing on. Pick this if you are not sure.' },
 		{ kind: 'nfs', title: 'NFS', body: 'Linux servers and NAS boxes with NFS turned on. No password; the server decides which computers may connect.' },
 		{ kind: 'sftp', title: 'SFTP (SSH)', body: 'Any computer you can sign in to with SSH, such as another Linux machine or a Raspberry Pi.' }
-	];
+	] as { kind: Kind; title: string; body: string }[]).filter((k) => k.kind !== 'nfs' || app.system.platform === 'linux'); // NFS works on Linux only
 
 	let dlg: HTMLDialogElement;
 	// svelte-ignore state_referenced_locally

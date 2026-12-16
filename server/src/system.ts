@@ -1,15 +1,16 @@
-// Desktop integration: pop-up notifications and the app window (Brave in app mode).
+// Desktop integration: pop-up notifications and the app window. Inside the installed desktop app,
+// the app shows both. Run on its own (the older Linux setup), pop-ups go through notify-send and the
+// window is Brave in app mode.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { REPO_ROOT } from "./config.ts";
-
-function onPath(cmd: string): boolean {
-  return spawnSync("sh", ["-c", `command -v ${cmd}`], { stdio: "ignore" }).status === 0;
-}
+import { inDesktopApp, tellDesktop } from "./desktop.ts";
+import { IS_LINUX, onPath, openExternal } from "./platform.ts";
 
 export function notify(title: string, body: string, opts: { appName: string; sound?: boolean }): void {
-  if (!onPath("notify-send")) return;
+  if (tellDesktop({ type: "notify", title, body, appName: opts.appName, sound: !!opts.sound })) return;
+  if (!IS_LINUX || !onPath("notify-send")) return;
   const icon = join(REPO_ROOT, "web", "static", "icon-192.png");
   const args = ["-a", opts.appName, "-u", "normal", ...(existsSync(icon) ? ["-i", icon] : []), title, body];
   execFile("notify-send", args, () => {});
@@ -30,6 +31,8 @@ export type FocusResult = "focused" | "none" | "unsupported";
 
 /** Brings an already-open app window to the front (see scripts/focus-window.sh). */
 export function focusDesktopWindow(): FocusResult {
+  if (inDesktopApp()) return tellDesktop({ type: "show" }) ? "focused" : "none";
+  if (!IS_LINUX) return "unsupported";
   const script = join(REPO_ROOT, "scripts", "focus-window.sh");
   if (!existsSync(script)) return "unsupported";
   const status = spawnSync(script, [], { stdio: "ignore", timeout: 5000 }).status;
@@ -46,7 +49,6 @@ export function openDesktopWindow(url: string): { method: string } {
     child.unref();
     return { method: browser.join(" ") };
   }
-  const child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
-  child.unref();
-  return { method: "xdg-open" };
+  openExternal(url);
+  return { method: "default browser" };
 }

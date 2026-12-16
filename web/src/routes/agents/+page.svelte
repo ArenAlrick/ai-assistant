@@ -17,7 +17,7 @@
 
 	let jobs = $state<Job[]>([]);
 	let projects = $state<{ name: string; path: string }[]>([]);
-	let status = $state<{ sandbox: boolean; folders: string[]; github: { signedIn: boolean; login: string | null; detail: string | null } } | null>(null);
+	let status = $state<{ sandbox: boolean; folders: string[]; git: boolean; bash: boolean; platform: string; github: { signedIn: boolean; login: string | null; detail: string | null } } | null>(null);
 	let selected = $state<number | 'new' | null>(null);
 	let detail = $state<Detail | null>(null);
 	let busy = $state(false);
@@ -139,9 +139,22 @@
 		{#if status}
 			<br />
 			{#if status.github.signedIn}GitHub: signed in as {status.github.login}.{:else}<a href="/settings?section=connectors">Connect GitHub</a> so the team can push when you approve.{/if}
-			{status.sandbox ? 'Commands run in a sandbox.' : 'No sandbox on this computer (run ./setup.sh to add one), so commands are checked before they run.'}
+			{#if status.sandbox}Commands run in a sandbox.
+			{:else if status.platform === 'linux'}No sandbox on this computer (install bubblewrap to add one), so commands that touch files outside the project ask you first.
+			{:else}Commands that touch files outside the project ask you first.{/if}
 		{/if}
 	</p>
+	{#if status && (!status.git || !status.bash)}
+		<div class="card setup-git">
+			<strong>The coding team needs Git.</strong>
+			<p class="small">
+				{#if status.platform === 'win32'}Install Git for Windows (it includes Git Bash, which the team runs commands in), then come back to this tab.
+				{:else if status.platform === 'darwin'}Install Git (the Mac offers it the first time you need it, or download it), then come back to this tab.
+				{:else}Install it with <code>sudo apt install git</code>, then come back to this tab.{/if}
+			</p>
+			{#if status.platform !== 'linux'}<a class="btn" href="https://git-scm.com/downloads" target="_blank" rel="noopener">Download Git</a>{/if}
+		</div>
+	{/if}
 
 	<div class="layout">
 		<aside class="card jobs" aria-label="Coding jobs">
@@ -303,6 +316,8 @@
 </div>
 
 <style>
+	.setup-git { margin: 0.5rem 0 1rem; display: grid; gap: 0.4rem; justify-items: start; }
+	.setup-git p { margin: 0; }
 	.head { justify-content: space-between; align-items: flex-start; }
 	.layout { display: grid; grid-template-columns: 280px 1fr; gap: var(--gap); align-items: start; }
 	@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }

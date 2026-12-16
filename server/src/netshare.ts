@@ -87,9 +87,10 @@ export function describeShare(c: ShareConfig): string {
 }
 
 /** Checks a config from the wizard and returns it cleaned up, or throws a plain-language error. */
-export function cleanShareConfig(raw: any): ShareConfig {
+export function cleanShareConfig(raw: any, platform: NodeJS.Platform = process.platform): ShareConfig {
   const kind = raw?.kind;
   if (kind !== "smb" && kind !== "nfs" && kind !== "sftp") throw new ShareError("Pick SMB, NFS or SFTP.");
+  if (kind === "nfs" && platform !== "linux") throw new ShareError("NFS network folders only work on Linux. Use SMB or SFTP instead.");
   const str = (v: unknown) => String(v ?? "").trim();
   const c: ShareConfig = {
     kind,
@@ -140,7 +141,7 @@ type Run = { code: number; stdout: string; stderr: string };
 /** Turns gio's error text into something a person can act on. */
 export function plainShareError(text: string, c: ShareConfig): string {
   const msg = (text.match(/gio: [^\n]*?: ([^\n]+)/)?.[1] ?? text.trim().split("\n").pop() ?? "").trim();
-  if (/ENOENT|gio: not found|spawn .*ENOENT/i.test(text)) return "This computer is missing the network folder tools (gvfs). Run ./setup.sh again to install them.";
+  if (/ENOENT|gio: not found|spawn .*ENOENT/i.test(text)) return "This computer is missing the network folder tools. Install them with: sudo apt install gvfs-backends libglib2.0-bin";
   if (/permission denied|access denied|login|authenticat|logon/i.test(msg)) return "The server turned down the user name or password.";
   if (/no such file|not found|doesn.t exist|does not exist|bad network name/i.test(msg)) {
     return c.kind === "sftp" ? "That folder doesn't exist on the server." : `The server has no ${c.kind === "smb" ? "share" : "export"} called "${c.share}", or the folder inside it doesn't exist.`;

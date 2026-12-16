@@ -1,0 +1,19 @@
+{
+  "name": "ai-assistant-desktop",
+  "private": true,
+  "description": "Packages the assistant as a desktop app (Electron) with installers for Linux, Windows and Mac. Not part of the root workspace, so ./setup.sh doesn't download Electron.",
+  "type": "module",
+  "scripts": {
+    "stage": "npm run build --prefix .. && node stage.mjs",
+    "start": "npm run stage && electron app",
+    "dist": "npm run stage && electron-builder --publish never",
+    "check": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
+    "typescript": "^6"
+  }
+}

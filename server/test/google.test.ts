@@ -337,7 +337,7 @@ test("chat's calendar tool includes Google events", async () => {
 });
 
 test("http: the sign-in link redirects to Google and the callback finishes sign-in", async () => {
-  const port = 18791;
+  const port = 18792;
   const server: Server = createHttpServer(app, { port, webDir: "/nonexistent", version: "test" });
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", () => r()));
   try {
