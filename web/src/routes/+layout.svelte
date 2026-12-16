@@ -6,6 +6,9 @@
 	import { app, boot, toast, updateSettings } from '#lib/state.svelte.ts';
 	import { GROUPS, MOBILE_TABS, TABS } from '#lib/nav.ts';
 	import SpaceDialog from '#lib/components/SpaceDialog.svelte';
+	import PinScreen from '#lib/components/PinScreen.svelte';
+	import PhoneBanner from '#lib/components/PhoneBanner.svelte';
+	import { refreshNudges, updateBadge } from '#lib/state.svelte.ts';
 
 	let { children } = $props();
 	let moreOpen = $state(false);
@@ -16,6 +19,12 @@
 	onMount(() => {
 		collapsed = localStorage.getItem('navCollapsed') === '1';
 		boot();
+		// Coming back to the Home Screen app: catch up on reminders answered elsewhere.
+		const onVisible = () => {
+			if (document.visibilityState === 'visible' && app.ready) refreshNudges().then(updateBadge).catch(() => {});
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		return () => document.removeEventListener('visibilitychange', onVisible);
 	});
 
 	function toggleNav() {
@@ -52,6 +61,9 @@
 	}
 </script>
 
+{#if app.needsPin}
+	<PinScreen />
+{:else}
 <div class="shell" class:collapsed>
 	<aside class="sidebar" aria-label="Main">
 		<div class="side-head">
@@ -142,6 +154,8 @@
 		</div>
 	</header>
 
+	{#if app.remote && app.ready}<PhoneBanner />{/if}
+
 	{#if app.offline}
 		<div class="offline" role="status">Can't reach the assistant service. Retrying… If this lasts, run <code>./start-assistant.sh</code>.</div>
 	{/if}
@@ -182,6 +196,7 @@
 		{/each}
 	</div>
 </div>
+{/if}
 
 <style>
 	.shell { min-height: 100vh; display: grid; grid-template-columns: 232px 1fr; transition: grid-template-columns 0.18s ease; }

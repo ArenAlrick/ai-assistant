@@ -26,6 +26,15 @@ cd ai-assistant
 
 Your personal details (family, dates, email) never go in this repo. They live in `~/.config/ai-assistant/` (profile and settings) and `~/.local/share/ai-assistant/` (the database). API keys go in the desktop keyring.
 
+## Use it from your iPhone
+
+`setup.sh` installs [Tailscale](https://tailscale.com), a free private network between your own devices, and signs the computer in. Then open **Settings > Connectors > iPhone** on the computer: it turns on the app's private HTTPS address, sets a 6-digit PIN, and shows a QR code to scan with the iPhone (which needs the Tailscale app, signed in to the same account). Add the app to the Home Screen from Safari's Share menu and turn on notifications from the banner.
+
+- Only devices on your Tailscale account can reach the app; nothing is opened to the internet.
+- A phone stays signed in for 90 days. Five wrong PINs lock sign-in for 15 minutes. The computer never asks for the PIN.
+- Reminders go to the phone as notifications (iOS 16.4+, Home Screen app only), with the same quiet hours and daily limit, and the icon shows how many are waiting.
+- Connectors, the PIN and backups can only be changed on the computer. Signed-in phones are listed under the iPhone connector, each with Sign out.
+
 ## How it runs
 
 - `./start-assistant.sh` starts the background service if it isn't running and opens the app window. `--browser` opens a normal tab, `--no-open` just starts it.

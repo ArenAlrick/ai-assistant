@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import NudgeCard from '#lib/components/NudgeCard.svelte';
@@ -17,7 +18,17 @@
 		]);
 	}
 	onMount(load);
-	onMount(async () => (fresh = (await api.get('/api/backups')).freshInstall));
+	// Backups are managed on the computer, so the phone doesn't ask.
+	onMount(async () => {
+		if (!app.remote) fresh = (await api.get('/api/backups')).freshInstall;
+	});
+
+	// Tapping a reminder's notification opens Today at that reminder.
+	const focusId = $derived(Number(page.url.searchParams.get('nudge')) || null);
+	$effect(() => {
+		if (!focusId) return;
+		tick().then(() => document.getElementById(`nudge-${focusId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+	});
 	async function dismissFresh() {
 		fresh = false;
 		await api.post('/api/backups/fresh/dismiss');
@@ -51,7 +62,7 @@
 	<section class="stack">
 		<h2>Waiting for you</h2>
 		{#each app.nudges as n (n.id)}
-			<NudgeCard nudge={n} />
+			<div id="nudge-{n.id}" class:focus={n.id === focusId}><NudgeCard nudge={n} /></div>
 		{:else}
 			<p class="muted">Nothing waiting. Next up: {upcoming[0] ? `${upcoming[0].title} (${new Date(upcoming[0].dueAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })})` : 'nothing scheduled'}.</p>
 		{/each}
@@ -96,6 +107,7 @@
 </div>
 
 <style>
+	.focus { border-radius: var(--radius); outline: 2px solid var(--accent); outline-offset: 3px; }
 	.fresh { border-left: 4px solid var(--accent); }
 	.fresh h2 { margin-top: 0; }
 	.head { justify-content: space-between; }

@@ -7,6 +7,12 @@ export class ApiError extends Error {
 	}
 }
 
+/** Called when a phone's sign-in is missing or has ended (the server answers 401 with signIn). */
+let onSignInNeeded: () => void = () => {};
+export function whenSignInNeeded(fn: () => void) {
+	onSignInNeeded = fn;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
 	const res = await fetch(path, {
 		method,
@@ -14,6 +20,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 		body: body === undefined ? undefined : JSON.stringify(body)
 	});
 	const data = await res.json().catch(() => ({}));
+	if (res.status === 401 && data?.signIn) onSignInNeeded();
 	if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
 	return data as T;
 }
