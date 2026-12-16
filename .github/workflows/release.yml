@@ -79,9 +79,12 @@ jobs:
             desktop/dist/*.blockmap
             desktop/dist/latest*.yml
 
+  # Publishes even when the Mac build couldn't run (GitHub sometimes has no Mac machine free and
+  # cancels it after 15 minutes), so Linux and Windows still get their update. Linux and Windows must
+  # both have built; a release without a Mac installer says so in its notes.
   release:
-    needs: build
-    if: github.event_name != 'pull_request'
+    needs: [checks, build]
+    if: ${{ !cancelled() && needs.checks.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,10 +97,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la out
+          ls out/*.deb out/*.exe out/latest.yml out/latest-linux.yml >/dev/null || { echo "The Linux or Windows installer is missing, so nothing is published."; exit 1; }
+          # A merge commit's first line is "Merge pull request #n ..."; the pull request's title is the line after it.
           title="$(git log -1 --pretty=%s)"
+          if [[ "$title" == Merge\ pull\ request* ]]; then title="$(git log -1 --pretty=%b | sed '/^$/d' | head -1) ($(echo "$title" | grep -o '#[0-9]*'))"; fi
           {
             echo "What changed: ${title}"
             echo
+            if ! ls out/*.dmg >/dev/null 2>&1; then
+              echo "**No Mac installer this time:** GitHub had no Mac machine free to build it. The next version will have one."
+              echo
+            fi
             echo "**Install:** Windows: \`AI-Assistant-${APP_VERSION}-win-x64.exe\` · Mac: \`AI-Assistant-${APP_VERSION}-mac-universal.dmg\` · Linux (Zorin, Ubuntu): \`AI-Assistant-${APP_VERSION}-linux-amd64.deb\`"
             echo
             echo "Already installed? The app updates itself and asks to restart (on a Mac, download the new .dmg)."
