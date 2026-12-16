@@ -15,6 +15,7 @@
 	let input = $state('');
 	let sending = $state(false);
 	let replyTo = $state<Nudge | null>(null);
+	let focused = $state(false);
 	let scroller: HTMLDivElement;
 	let box: HTMLTextAreaElement;
 	const noKey = $derived(!app.connectors.find((c) => c.id === 'openrouter')?.connected);
@@ -31,6 +32,8 @@
 			sessionStorage.removeItem('draft');
 		}
 		load();
+		// On a computer, put the cursor in the message box right away. Not on phones, where it would pop up the keyboard.
+		if (matchMedia('(hover: hover) and (pointer: fine)').matches) box?.focus();
 	});
 
 	async function scrollDown() {
@@ -95,7 +98,7 @@
 	const suggestions = $derived(customSuggestions ?? defaults);
 </script>
 
-<div class="chat" class:embedded>
+<div class="chat" class:embedded class:full={!embedded}>
 	<div class="scroll" bind:this={scroller}>
 		<div class="inner">
 			{#if app.nudges.length && !space}
@@ -152,9 +155,11 @@
 		{#if replyTo}
 			<div class="replying chip warm">Answering: {replyTo.title} <button type="button" class="ghost" onclick={() => (replyTo = null)} aria-label="Cancel">✕</button></div>
 		{/if}
-		<div class="row inputrow">
-			<textarea bind:this={box} bind:value={input} onkeydown={onKey} rows="1" placeholder={placeholder || `Message ${app.settings?.general.assistantName || 'your assistant'}…`} aria-label="Message"></textarea>
-			<button class="primary" type="submit" disabled={sending || !input.trim()}>Send</button>
+		<div class="box" class:focused>
+			<textarea bind:this={box} bind:value={input} onkeydown={onKey} onfocus={() => (focused = true)} onblur={() => (focused = false)} rows="2" placeholder={placeholder || `Message ${app.settings?.general.assistantName || 'your assistant'}…`} aria-label="Message"></textarea>
+			<button class="primary send" type="submit" disabled={sending || !input.trim()} aria-label="Send" title="Send (Enter)">
+				<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+			</button>
 		</div>
 		<div class="row foot small muted">
 			<button type="button" class="ghost small" onclick={newChat}>New chat</button>
@@ -165,6 +170,7 @@
 
 <style>
 	.chat { display: flex; flex-direction: column; height: calc(100vh - 57px); }
+	.chat.full { flex: 1; height: auto; min-height: 0; }
 	.scroll { flex: 1; overflow-y: auto; }
 	.inner { max-width: 820px; margin: 0 auto; padding: var(--pad); display: flex; flex-direction: column; gap: var(--gap); }
 	.nudges { display: flex; flex-direction: column; gap: 0.6rem; }
@@ -186,12 +192,30 @@
 	.typing span:nth-child(2) { animation-delay: 0.2s; }
 	.typing span:nth-child(3) { animation-delay: 0.4s; }
 	@keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
-	.composer { border-top: 1px solid var(--border); background: var(--surface); padding: 0.6rem var(--pad) 0.4rem; }
+	/* The message box: a raised card with a teal edge so the eye lands on it. */
+	.composer { background: linear-gradient(to bottom, transparent, var(--bg) 1.2rem); padding: 0.5rem var(--pad) 0.5rem; }
 	.composer > * { max-width: 820px; margin-left: auto; margin-right: auto; }
-	.inputrow { flex-wrap: nowrap; align-items: flex-end; }
-	textarea { min-height: 2.8rem; max-height: 12rem; field-sizing: content; }
+	.box {
+		display: flex; align-items: flex-end; gap: 0.5rem;
+		background: var(--surface); border: 2px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+		border-radius: 1.4rem; padding: 0.45rem 0.45rem 0.45rem 1rem;
+		box-shadow: 0 2px 6px rgb(0 0 0 / 0.06), 0 10px 28px rgb(0 0 0 / 0.1);
+		transition: border-color 0.15s, box-shadow 0.15s;
+	}
+	.box.focused { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), 0 10px 28px rgb(0 0 0 / 0.12); }
+	.box textarea {
+		border: 0; background: transparent; padding: 0.55rem 0; resize: none; outline: none;
+		font-size: max(1.06rem, 16px); line-height: 1.45;
+		min-height: 3.1rem; max-height: 40vh; field-sizing: content;
+	}
+	.box textarea::placeholder { color: var(--muted); }
+	.send { flex: none; width: 2.75rem; height: 2.75rem; padding: 0; border-radius: 50%; justify-content: center; }
+	.send:disabled { opacity: 0.35; }
 	.replying { margin-bottom: 0.4rem; }
-	.foot { justify-content: space-between; margin-top: 0.2rem; }
-	@media (max-width: 760px) { .chat { height: calc(100vh - 57px - 52px); } }
+	.foot { justify-content: space-between; margin-top: 0.25rem; padding: 0 0.6rem; }
+	@media (max-width: 760px) {
+		.chat:not(.full) { height: calc(100vh - 57px - 52px); }
+		.composer { padding: 0.4rem 0.6rem 0.4rem; }
+	}
 	.chat.embedded { height: 100%; min-height: 0; }
 </style>

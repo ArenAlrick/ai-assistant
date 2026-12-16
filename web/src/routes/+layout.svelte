@@ -258,6 +258,11 @@
 	}
 	.icon { padding: 0.4rem; border-radius: 999px; }
 	main { flex: 1; }
+	/* Full-screen chat: the page fits the visible screen exactly (dvh follows the phone's
+	   toolbars and banners), so the message box always sits at the bottom, never below it. */
+	.shell:has(:global(.chat.full)) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+	.shell:has(:global(.chat.full)) .content { display: flex; flex-direction: column; min-height: 0; }
+	.shell:has(:global(.chat.full)) main { min-height: 0; display: flex; flex-direction: column; }
 	.offline { background: var(--warm-soft); padding: 0.5rem var(--pad); text-align: center; }
 	.bottombar { display: none; }
 	.toasts { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 0.5rem; z-index: 50; }
