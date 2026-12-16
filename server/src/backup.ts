@@ -1,5 +1,5 @@
 // Backups: every night a consistent copy of the database (VACUUM INTO) goes to a folder on this
-// computer, and, when one is set up, a copy also goes to a network folder (SMB, NFS or SFTP; see
+// computer, and, when one is set up, a copy also goes to a network folder (SMB, NFS or SFTP; NFS on Linux only; see
 // netshare.ts). Each backup is a single file: the database with your settings inside it, plus your
 // family profile in a small `backup_meta` table. API keys and passwords are never included; they
 // stay in the desktop keyring, so after restoring on a new computer you reconnect services once.
@@ -18,6 +18,7 @@ import { expandHome } from "./config.ts";
 import { MIGRATIONS, nowIso, type Db } from "./db.ts";
 import { decryptFile, encryptFile, isEncrypted } from "./backup-crypto.ts";
 import { cleanShareConfig, describeShare, GioShare, ShareError, type ShareClient, type ShareConfig } from "./netshare.ts";
+import { nativeShareClient } from "./netshare-native.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { SettingsStore } from "./settings.ts";
 
@@ -142,7 +143,7 @@ export class Backups {
     this.settings = o.settings;
     this.secrets = o.secrets;
     this.profilePath = o.profilePath;
-    this.shareFactory = o.shareFactory ?? ((c, p) => new GioShare(c, p));
+    this.shareFactory = o.shareFactory ?? ((c, p) => (process.platform === "linux" ? new GioShare(c, p) : nativeShareClient(c, p)));
     this.hooks = o.hooks;
   }
 
@@ -414,7 +415,7 @@ export class Backups {
       })();
       if (check !== "ok") throw new Error("That backup is damaged, so it wasn't restored. Try an older one.");
       const version = (copy.prepare("PRAGMA user_version").get() as any).user_version as number;
-      if (version > MIGRATIONS.length) throw new Error("That backup was made by a newer version of the assistant. Update the app (run ./setup.sh), then restore.");
+      if (version > MIGRATIONS.length) throw new Error("That backup was made by a newer version of the assistant. Update the app (Settings > About > Check for updates), then restore.");
       const hasKv = copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kv'").get();
       if (!hasKv) throw new Error("That file isn't an assistant backup.");
       const hasMeta = copy.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='backup_meta'").get();

@@ -8,6 +8,7 @@
 	import SpaceDialog from '#lib/components/SpaceDialog.svelte';
 	import PinScreen from '#lib/components/PinScreen.svelte';
 	import PhoneBanner from '#lib/components/PhoneBanner.svelte';
+	import Welcome from '#lib/components/Welcome.svelte';
 	import { refreshNudges, updateBadge } from '#lib/state.svelte.ts';
 
 	let { children } = $props();
@@ -158,7 +159,7 @@
 	{#if app.remote && app.ready}<PhoneBanner />{/if}
 
 	{#if app.offline}
-		<div class="offline" role="status">Can't reach the assistant service. Retrying… If this lasts, run <code>./start-assistant.sh</code>.</div>
+		<div class="offline" role="status">Can't reach the assistant service. Retrying… If this lasts, quit the app (from its icon by the clock) and open it again.</div>
 	{/if}
 
 	<main>
@@ -187,6 +188,7 @@
 	</nav>
 
 	{#if newSpace}<SpaceDialog onclose={() => (newSpace = false)} />{/if}
+	{#if app.ready && app.welcome && !app.remote}<Welcome />{/if}
 
 	<div class="toasts" aria-live="polite">
 		{#each app.toasts as t (t.id)}

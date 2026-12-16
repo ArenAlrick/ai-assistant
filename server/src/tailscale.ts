@@ -2,6 +2,18 @@
 // `tailscale serve` passing that address's HTTPS traffic to the assistant? Only devices signed in to
 // the same Tailscale account can reach that address; nothing is opened to the internet (no Funnel).
 import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { findProgram, IS_LINUX, IS_MAC, IS_WIN } from "./platform.ts";
+
+/** Where to get Tailscale for this computer. */
+export const TAILSCALE_DOWNLOAD = "https://tailscale.com/download";
+
+/** The tailscale command: on PATH on Linux; inside the app on a Mac; in Program Files on Windows. */
+function tailscaleBin(): string {
+  if (IS_MAC) return findProgram("tailscale", ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]) ?? "tailscale";
+  if (IS_WIN) return findProgram("tailscale", [join(process.env.ProgramFiles ?? "C:\\Program Files", "Tailscale", "tailscale.exe")]) ?? "tailscale";
+  return "tailscale";
+}
 
 export type TailscaleState = {
   installed: boolean;
@@ -20,7 +32,7 @@ export type TailscaleCli = (args: string[], timeoutMs?: number) => Promise<{ cod
 
 export const realCli: TailscaleCli = (args, timeoutMs = 8000) =>
   new Promise((resolve) => {
-    execFile("tailscale", args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+    execFile(tailscaleBin(), args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
       const e = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
       resolve({ code: e ? (e.code === "ENOENT" ? 127 : typeof e.code === "number" ? e.code : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
     });
@@ -86,8 +98,12 @@ export class Tailscale {
       return s.serving ? { ok: true } : { ok: false, error: "Tailscale didn't report the address as on. Try again in a moment." };
     }
     if (link) return { ok: false, link, error: "Tailscale needs HTTPS turned on for your account first. Open the link, turn it on, then try again." };
-    if (/access denied|permission|operator/i.test(out)) return { ok: false, error: "This computer's account isn't allowed to change Tailscale settings yet. Run ./setup.sh again (it fixes that), then try again." };
-    if (r.code === 127) return { ok: false, error: "Tailscale isn't installed. Run ./setup.sh again to install it." };
+    if (/access denied|permission|operator/i.test(out)) {
+      return { ok: false, error: IS_LINUX
+        ? "This computer's account isn't allowed to change Tailscale settings yet. Open a terminal and run this once: sudo tailscale set --operator=$USER  Then try again."
+        : "Tailscale turned the request down. Make sure you're signed in to the Tailscale app, then try again." };
+    }
+    if (r.code === 127) return { ok: false, error: "Tailscale isn't installed on this computer yet. Use Download Tailscale above, then try again." };
     return { ok: false, error: out.trim().split("\n")[0] || "Tailscale couldn't turn on the address." };
   }
 

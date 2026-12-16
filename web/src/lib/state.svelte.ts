@@ -35,8 +35,16 @@ export const app = $state({
 	phonesVersion: 0,
 	agentsVersion: 0,
 	/** Coding jobs waiting on you (a question, or approval to push or open a pull request). */
-	agentsNeedYou: 0
+	agentsNeedYou: 0,
+	/** The computer the assistant runs on, and whether it's the installed desktop app. */
+	system: { platform: 'linux', desktopApp: false, version: '' },
+	/** Update news from the desktop app (see Settings > About). */
+	update: null as null | UpdateStatus,
+	/** A new install: show the welcome wizard. */
+	welcome: false
 });
+
+export type UpdateStatus = { state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error' | 'manual' | 'unavailable'; version?: string; percent?: number; error?: string; url?: string; current?: string };
 
 /** True when running as the Home Screen app (not a Safari tab). */
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
@@ -126,7 +134,7 @@ export async function boot() {
 	});
 	try {
 		const b = await api.get('/api/bootstrap');
-		Object.assign(app, { remote: !!b.remote, needsPin: false, settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, spaces: b.spaces ?? [], ready: true });
+		Object.assign(app, { remote: !!b.remote, needsPin: false, settings: b.settings, schema: b.schema, nudges: b.nudges, grocery: b.grocery, usage: b.usage, connectors: b.connectors, spaces: b.spaces ?? [], system: b.system ?? app.system, welcome: !!b.welcome, ready: true });
 		applyAppearance();
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 401) return; // the PIN screen shows; it calls boot() again
@@ -166,6 +174,7 @@ export async function boot() {
 		agents: () => refreshAgents(),
 		'agents-log': () => app.agentsVersion++,
 		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors),
+		update: (u: UpdateStatus) => (app.update = u),
 		'connector-return': (d: { id: string }) => (app.connectorReturn = { id: d.id, n: app.connectorReturn.n + 1 }),
 		attention: () => {
 			if (app.isAppWindow) callAttention();

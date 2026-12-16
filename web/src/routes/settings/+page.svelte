@@ -11,6 +11,7 @@
 	import PrivacyPanel from '#lib/components/PrivacyPanel.svelte';
 	import PhonesPanel from '#lib/components/PhonesPanel.svelte';
 	import ThisPhone from '#lib/components/ThisPhone.svelte';
+	import UpdatesPanel from '#lib/components/UpdatesPanel.svelte';
 
 	// On the iPhone, Connectors and backups stay on the computer, and "This iPhone" comes first.
 	const current = $derived(page.url.searchParams.get('section') ?? (app.remote ? 'phone' : 'connectors'));
@@ -67,6 +68,10 @@
 					{#if health.scheduler}<p class="small muted">Next scheduler check: {new Date(health.scheduler.nextTick).toLocaleString()}</p>{/if}
 					{#if health.lastDaily}<p class="small muted">Last nightly upkeep: {new Date(health.lastDaily.at).toLocaleString()}</p>{/if}
 				</div>
+			{/if}
+			{#if app.system.desktopApp && !app.remote}
+				<br />
+				<UpdatesPanel />
 			{/if}
 		{:else if section}
 			<h2>{section.title}</h2>

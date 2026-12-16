@@ -466,7 +466,7 @@ export class GitHubConnector implements Connector {
   async submit(stepId: string): Promise<SubmitResult> {
     if (stepId === "start") {
       const st = await this.ops.status();
-      if (!st.installed) return { error: st.error ?? "The GitHub CLI isn't installed. Run ./setup.sh again." };
+      if (!st.installed) return { error: st.error ?? "The GitHub CLI isn't installed. Download it from cli.github.com (on Linux: sudo apt install gh)." };
       if (st.signedIn) return this.finish(st.login);
       try {
         this.login = await this.ops.startLogin();

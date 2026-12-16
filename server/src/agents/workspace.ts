@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, isAbsolute } from "node:path";
 import { expandHome } from "../config.ts";
+import { findBash, IS_LINUX, IS_WIN, killTree } from "../platform.ts";
 
 export type RunResult = { code: number; output: string; timedOut: boolean };
 
@@ -136,7 +137,7 @@ let sandboxOk: boolean | null = null;
 
 /** Whether bubblewrap works on this computer (it needs unprivileged user namespaces). */
 export function sandboxAvailable(): boolean {
-  if (process.env.ASSISTANT_NO_SANDBOX === "1") return false;
+  if (process.env.ASSISTANT_NO_SANDBOX === "1" || !IS_LINUX) return false; // bubblewrap is Linux only
   if (sandboxOk === null) {
     const r = spawnSync("bwrap", ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], { stdio: "ignore", timeout: 5000 });
     sandboxOk = r.status === 0;
@@ -166,9 +167,9 @@ export function runCommand(cmd: string, workdir: string, opts: { timeoutMs?: num
     ? ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
       ...CACHE_DIRS.flatMap((d) => (existsSync(join(home, d)) ? ["--bind", join(home, d), join(home, d)] : [])),
       "--bind", workdir, workdir, "--chdir", workdir, "--die-with-parent", "--", "bash", "-c", cmd]
-    : ["bash", "-c", cmd];
+    : [findBash() ?? "bash", "-c", cmd];
   return new Promise((done) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd: workdir, env: agentEnv(), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(argv[0], argv.slice(1), { cwd: workdir, env: agentEnv(), stdio: ["ignore", "pipe", "pipe"], detached: !IS_WIN, windowsHide: true });
     let output = "";
     let timedOut = false;
     const add = (b: Buffer) => {
@@ -177,7 +178,7 @@ export function runCommand(cmd: string, workdir: string, opts: { timeoutMs?: num
     };
     child.stdout.on("data", add);
     child.stderr.on("data", add);
-    const kill = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ } };
+    const kill = () => killTree(child);
     const timer = setTimeout(() => { timedOut = true; kill(); }, opts.timeoutMs ?? 600_000);
     opts.signal?.addEventListener("abort", kill, { once: true });
     child.on("error", (e) => { output += String(e); });
