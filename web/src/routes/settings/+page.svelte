@@ -8,6 +8,7 @@
 	import Connectors from '#lib/components/Connectors.svelte';
 	import People from '#lib/components/People.svelte';
 	import BackupsPanel from '#lib/components/BackupsPanel.svelte';
+	import PrivacyPanel from '#lib/components/PrivacyPanel.svelte';
 	import PhonesPanel from '#lib/components/PhonesPanel.svelte';
 	import ThisPhone from '#lib/components/ThisPhone.svelte';
 
@@ -87,6 +88,10 @@
 			{#if section.id === 'backups'}
 				<br />
 				<BackupsPanel />
+			{/if}
+			{#if section.id === 'privacy'}
+				<br />
+				<PrivacyPanel />
 			{/if}
 		{/if}
 	</section>

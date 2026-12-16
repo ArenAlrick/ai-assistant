@@ -397,7 +397,7 @@ export class CodingTeam {
     const a = this.app;
     const key = await a.secrets.get("openrouter_api_key");
     if (!key) throw new Error("Connect OpenRouter in Settings > Connectors so the team can think.");
-    const llm = a.llmFactory(key);
+    const llm = a.llmFactory(key, { scrub: false });
     const models = a.settings.get().models;
     const model = { lead: models.codingLead, coder: models.coding, tester: models.codingTester, reviewer: models.codingReviewer }[role];
     const defs: ToolDef[] = tools.map((t) => ({ type: "function", function: t.def }));

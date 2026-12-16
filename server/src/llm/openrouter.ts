@@ -12,6 +12,11 @@ export type ToolDef = { type: "function"; function: { name: string; description:
 export type Usage = { prompt_tokens: number; completion_tokens: number; cost: number | null };
 export type Completion = { message: Extract<ChatMessage, { role: "assistant" }>; finishReason: string; usage: Usage; model: string };
 
+/** OpenRouter's privacy routing: `zdr` sends only to providers with zero data retention, and
+ *  `data_collection: "deny"` skips providers that store or train on requests. */
+export type ProviderPrefs = { zdr?: boolean; data_collection?: "allow" | "deny" };
+export type CompleteOptions = { model: string; messages: ChatMessage[]; tools?: ToolDef[]; maxTokens?: number; signal?: AbortSignal; provider?: ProviderPrefs };
+
 export class LlmError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -51,7 +56,7 @@ export class OpenRouter {
     };
   }
 
-  async complete(opts: { model: string; messages: ChatMessage[]; tools?: ToolDef[]; maxTokens?: number; signal?: AbortSignal }): Promise<Completion> {
+  async complete(opts: CompleteOptions): Promise<Completion> {
     let res: Response | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       res = await this.fetchImpl(`${OPENROUTER_BASE}/chat/completions`, {
@@ -62,6 +67,7 @@ export class OpenRouter {
           messages: opts.messages,
           ...(opts.tools?.length ? { tools: opts.tools } : {}),
           max_completion_tokens: opts.maxTokens ?? 4096,
+          ...(opts.provider ? { provider: opts.provider } : {}),
         }),
         signal: opts.signal ?? AbortSignal.timeout(180_000),
       });
@@ -73,7 +79,11 @@ export class OpenRouter {
     try { body = JSON.parse(text); } catch { body = { error: { message: text.slice(0, 300) } }; }
     if (!res!.ok || body.error) {
       const status = body.error?.code && Number.isInteger(body.error.code) ? body.error.code : res!.status;
-      throw new LlmError(status, explain(status, body.error?.message ?? text.slice(0, 300)));
+      const raw = body.error?.message ?? text.slice(0, 300);
+      if (opts.provider?.zdr && (status === 404 || status === 400) && /endpoint|provider|data policy|retention|zdr/i.test(raw)) {
+        throw new LlmError(status, `${opts.model} isn't offered by any AI provider that keeps nothing, so nothing was sent. Pick another model in Settings > Privacy (it suggests one), or turn off "Only use AI providers that keep nothing" there.`);
+      }
+      throw new LlmError(status, explain(status, raw));
     }
     const choice = body.choices?.[0];
     if (!choice?.message) throw new LlmError(502, "The model returned an empty answer. Try again.");
@@ -96,6 +106,23 @@ export class OpenRouter {
     if (!res.ok) throw new LlmError(res.status, explain(res.status, await res.text()));
     const d = (await res.json()).data;
     return { label: d.label, usageMonthly: d.usage_monthly ?? 0, limit: d.limit, isFreeTier: !!d.is_free_tier };
+  }
+
+  /** Model ids offered by at least one zero-data-retention provider. The list's exact shape isn't
+   *  documented, so any "author/model" id found in an entry counts. */
+  async zdrModels(): Promise<string[]> {
+    const res = await this.fetchImpl(`${OPENROUTER_BASE}/endpoints/zdr`, { headers: this.headers(), signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new LlmError(res.status, explain(res.status, await res.text()));
+    const d = (await res.json()).data as unknown[];
+    const ids = new Set<string>();
+    const walk = (v: unknown) => {
+      if (typeof v === "string") {
+        if (/^[\w.-]+\/[\w.:-]+$/.test(v)) ids.add(v.replace(/:.*$/, ""));
+      } else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === "object") Object.values(v).forEach(walk);
+    };
+    walk(d);
+    return [...ids].sort();
   }
 
   /** All model ids with tool support flag. */

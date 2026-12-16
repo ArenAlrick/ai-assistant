@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { App } from "../src/app.ts";
-import { chooseToKeep, SHARE_PASSWORD_KEY } from "../src/backup.ts";
+import { chooseToKeep, PASSPHRASE_KEY, SHARE_PASSWORD_KEY } from "../src/backup.ts";
+import { decryptFile, encryptFile, isEncrypted } from "../src/backup-crypto.ts";
 import { REPO_ROOT } from "../src/config.ts";
 import { cleanShareConfig, describeShare, folderUri, plainShareError, rootUri, ShareError, type ShareClient, type ShareConfig } from "../src/netshare.ts";
 import { MemorySecrets } from "../src/secrets.ts";
@@ -41,7 +42,14 @@ const SMB = { kind: "smb", server: "nas.test", share: "backups", folder: "assist
 let dir: string;
 let app: App;
 let restarts = 0;
-const make = (secrets = new MemorySecrets()) => {
+const PHRASE = "maple syrup on tuesdays";
+/** Tests start with a backup passphrase saved, as after the network folder wizard. */
+const withPhrase = () => {
+  const s = new MemorySecrets();
+  s.data.set(PASSPHRASE_KEY, PHRASE);
+  return s;
+};
+const make = (secrets = withPhrase()) => {
   const a = new App({
     dbPath: join(dir, "data", "a.db"), skillsDir: join(REPO_ROOT, "skills"), secrets, desktopNotifications: false,
     profilePath: join(dir, "profile.json"), shareFactory: (c, p) => new FolderShare(c, p), restart: () => (restarts++, true),
@@ -89,12 +97,51 @@ test("a backup is one file with the profile inside, and the network folder gets 
   assert.equal(r.network?.location, "SMB · nas.test/backups/assistant");
   const net = readdirSync(join(dir, "net", "nas.test", "backups", "assistant"));
   assert.deepEqual(net, ["assistant-2026-12-15T08-00-00.db"]);
-  const copy = new DatabaseSync(join(dir, "net", "nas.test", "backups", "assistant", net[0]));
+  // The network copy is encrypted: unreadable as a database until unlocked with the passphrase.
+  const sealed = join(dir, "net", "nas.test", "backups", "assistant", net[0]);
+  assert.ok(isEncrypted(sealed));
+  assert.ok(!readFileSync(sealed).includes(Buffer.from("Sam")), "no plain text in the network copy");
+  await decryptFile(sealed, join(dir, "opened.db"), PHRASE);
+  const copy = new DatabaseSync(join(dir, "opened.db"));
   assert.match((copy.prepare("SELECT value FROM backup_meta WHERE key='profile'").get() as any).value, /Sam/);
   copy.close();
   assert.ok(FolderShare.passwords.includes("pw1"));
   assert.equal(app.backups.status().lastNetwork?.name, net[0]);
   assert.equal(readdirSync(join(dir, "local")).filter((f) => f.endsWith(".db")).length, 1);
+  assert.ok(!isEncrypted(join(dir, "local", readdirSync(join(dir, "local"))[0])), "copies on this computer aren't encrypted");
+});
+
+test("network backups need a passphrase: the wizard asks for one, and none is sent without it", async () => {
+  const secrets = new MemorySecrets();
+  app.stop();
+  app = make(secrets);
+  const none = await app.backups.saveNetwork(SMB, "pw");
+  assert.equal(none.ok, false);
+  assert.match(none.message, /passphrase/);
+  const short = await app.backups.saveNetwork(SMB, "pw", false, "short");
+  assert.match(short.message, /8 characters/);
+  const ok = await app.backups.saveNetwork(SMB, "pw", false, PHRASE);
+  assert.ok(ok.ok, ok.message);
+  assert.equal(await secrets.get(PASSPHRASE_KEY), PHRASE);
+  // An empty passphrase later keeps the saved one.
+  await app.backups.saveNetwork({ ...SMB, folder: "other" }, "", false, "");
+  assert.equal(await secrets.get(PASSPHRASE_KEY), PHRASE);
+  // If the passphrase is gone (an older setup), nothing goes to the network and you're told why.
+  await secrets.delete(PASSPHRASE_KEY);
+  const r = await app.backups.run(new Date("2026-12-15T08:00:00Z"));
+  assert.ok(r.local);
+  assert.match(r.networkError!, /passphrase/);
+  assert.equal(existsSync(join(dir, "net", "nas.test", "backups", "other")) && readdirSync(join(dir, "net", "nas.test", "backups", "other")).length, 0);
+});
+
+test("an encrypted backup only opens with the right passphrase", async () => {
+  const src = join(dir, "plain.bin");
+  writeFileSync(src, Buffer.alloc(300_000, 7));
+  await encryptFile(src, join(dir, "sealed.bin"), PHRASE);
+  await assert.rejects(decryptFile(join(dir, "sealed.bin"), join(dir, "out.bin"), "wrong phrase here"), /passphrase is different/);
+  assert.ok(!existsSync(join(dir, "out.bin")));
+  await decryptFile(join(dir, "sealed.bin"), join(dir, "out.bin"), PHRASE);
+  assert.ok(readFileSync(join(dir, "out.bin")).equals(readFileSync(src)));
 });
 
 test("old network backups are pruned, other files are left alone", async () => {
@@ -152,7 +199,7 @@ test("SFTP asks before trusting a new server", async () => {
 });
 
 test("an empty password keeps the saved one; turning off forgets it", async () => {
-  const secrets = new MemorySecrets();
+  const secrets = withPhrase();
   app.stop();
   app = make(secrets);
   await app.backups.saveNetwork(SMB, "first");

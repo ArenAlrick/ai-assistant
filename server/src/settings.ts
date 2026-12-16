@@ -62,6 +62,7 @@ export function defaultSettings() {
       monthlyCapUsd: 25,
       warnAtPercent: 80,
     },
+    privacy: { zeroRetention: true, blockSecrets: true },
     memory: { autoSave: true, showSaved: true, neverStore: [] as string[], chatRetentionDays: 365, turnsPerConversation: 40, idleHoursBeforeSummary: 3 },
     backups: { folder: "~/AssistantBackups", time: "03:00", keep: 14, keepWeekly: 8, keepMonthly: 12 },
     agents: {
@@ -147,6 +148,10 @@ export const SCHEMA: Section[] = [
     { path: "memory.chatRetentionDays", label: "Keep chat history (days)", type: "number", min: 7, max: 3650 },
     { path: "memory.turnsPerConversation", label: "Summarize a chat after this many turns", type: "number", min: 10, max: 200 },
     { path: "memory.idleHoursBeforeSummary", label: "Or after this many idle hours", type: "number", min: 1, max: 48 },
+  ] },
+  { id: "privacy", title: "Privacy", description: "What may leave this computer. Your memories, lists and settings are kept in the database on this computer. When you chat, the AI model sees your message and the few memories that matter for it, through OpenRouter.", fields: [
+    { path: "privacy.zeroRetention", label: "Only use AI providers that keep nothing", type: "toggle", help: "Every request asks OpenRouter for providers that don't store your messages or train on them (zero data retention). A few models aren't offered that way; this page says if yours isn't." },
+    { path: "privacy.blockSecrets", label: "Block passwords, card and account numbers", type: "toggle", help: "Anything that looks like a password, Social Security number, card or account number is never saved to memory, and is replaced with \"[removed]\" before a message is sent." },
   ] },
   { id: "backups", title: "Backups", description: "A nightly copy of everything the assistant knows: memories, lists, spaces, plans, settings and your family profile. API keys and passwords aren't included.", fields: [
     { path: "backups.folder", label: "Backup folder on this computer", type: "path", help: "Every backup goes here first. To also send a copy to a NAS or another computer, set up a network folder below." },

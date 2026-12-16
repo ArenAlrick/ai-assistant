@@ -4,6 +4,9 @@
 // family profile in a small `backup_meta` table. API keys and passwords are never included; they
 // stay in the desktop keyring, so after restoring on a new computer you reconnect services once.
 //
+// The network copy is encrypted with a passphrase the user chooses (backup-crypto.ts), since it
+// leaves this computer. Copies in the folder on this computer are not, so they restore without one.
+//
 // Restore never swaps the database under a running app. It checks the backup, saves a copy of how
 // things are right now ("assistant-before-restore-…"), then leaves the backup next to the database
 // as a pending restore and restarts. The swap happens at the next start, before the database opens.
@@ -13,11 +16,14 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expandHome } from "./config.ts";
 import { MIGRATIONS, nowIso, type Db } from "./db.ts";
+import { decryptFile, encryptFile, isEncrypted } from "./backup-crypto.ts";
 import { cleanShareConfig, describeShare, GioShare, ShareError, type ShareClient, type ShareConfig } from "./netshare.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { SettingsStore } from "./settings.ts";
 
 export const SHARE_PASSWORD_KEY = "backup_share_password";
+export const PASSPHRASE_KEY = "backup_passphrase";
+const NO_PASSPHRASE = "Network backups are encrypted now, and no passphrase is set yet, so nothing was copied there. Open Settings > Backups, choose Change on the network folder, and pick a passphrase.";
 const NETWORK_KV = "backups:network";
 const STATUS_KV = "backups:status";
 const FRESH_KV = "backups:freshInstall";
@@ -200,10 +206,14 @@ export class Backups {
       if (n) {
         const share = (await this.client())!;
         const name = basename(report.local.file);
+        const sealed = join(tmpdir(), `assistant-sealed-${process.pid}-${Date.now()}.db`);
         try {
+          const passphrase = await this.secrets.get(PASSPHRASE_KEY);
+          if (!passphrase) throw new Error(NO_PASSPHRASE);
+          await encryptFile(report.local.file, sealed, passphrase);
           await share.connect();
           await share.ensureFolder();
-          await share.put(report.local.file, name);
+          await share.put(sealed, name);
           const files = (await share.list()).map((f) => f.name).filter(isBackupName);
           const keep = chooseToKeep(files, { daily: s.keep, weekly: s.keepWeekly, monthly: s.keepMonthly });
           for (const f of files) if (!keep.has(f)) await share.remove(f);
@@ -213,6 +223,7 @@ export class Backups {
           report.networkError = (e as Error).message;
           this.failed("network", report.networkError, now);
         } finally {
+          rmSync(sealed, { force: true });
           await share.disconnect().catch(() => {});
         }
       }
@@ -319,11 +330,20 @@ export class Backups {
     });
   }
 
-  /** Saves the network folder after a passing test. An empty password keeps the saved one. */
-  async saveNetwork(raw: unknown, password?: string, trustNewServer = false): Promise<TestResult> {
+  /** Whether a passphrase for encrypting network backups is saved. */
+  async hasPassphrase(): Promise<boolean> {
+    return !!(await this.secrets.get(PASSPHRASE_KEY));
+  }
+
+  /** Saves the network folder after a passing test. An empty password or passphrase keeps the saved one. */
+  async saveNetwork(raw: unknown, password?: string, trustNewServer = false, passphrase?: string): Promise<TestResult> {
+    const phrase = (passphrase ?? "").trim() ? passphrase! : "";
+    if (!phrase && !(await this.hasPassphrase())) return { ok: false, message: "Choose a passphrase. Network backups are encrypted with it, and you'll need it to restore one." };
+    if (phrase && phrase.length < 8) return { ok: false, message: "Make the passphrase at least 8 characters. A few words in a row works well." };
     const r = await this.test(raw, password, trustNewServer);
     if (!r.ok) return r;
     const c = cleanShareConfig(raw);
+    if (phrase) await this.secrets.set(PASSPHRASE_KEY, phrase);
     if (password) await this.secrets.set(SHARE_PASSWORD_KEY, password);
     else if (c.kind === "nfs") await this.secrets.delete(SHARE_PASSWORD_KEY);
     this.db.setKv(NETWORK_KV, { ...c, savedAt: nowIso() } satisfies NetworkSetup);
@@ -361,6 +381,11 @@ export class Backups {
         }
       }
       try {
+        if (isEncrypted(staged)) {
+          const plain = `${staged}.open`;
+          await decryptFile(staged, plain, (await this.secrets.get(PASSPHRASE_KEY)) ?? "");
+          renameSync(plain, staged);
+        }
         this.prepare(staged);
       } catch (e) {
         rmSync(staged, { force: true });

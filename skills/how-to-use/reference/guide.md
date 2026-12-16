@@ -13,6 +13,8 @@ Tabs on the left; on the right: the bell (reminders waiting for an answer), the 
 
 ## Today
 Dashboard: reminders, the grocery list, this week's meals, the next occasions with countdowns.
+Until it's finished, a **Get to know me** card shows interview progress with a Continue button
+(**Hide** moves it to the Memory tab only).
 
 ## Plans
 Every birthday, anniversary, holiday and plan you added, soonest first, with days left and the
@@ -67,7 +69,12 @@ Shows the next two weeks of your Skylight calendar (read-only) and upcoming birt
 
 ## Memory
 Everything the assistant remembers. Search, pin (always used), edit, or delete. The log shows
-what was saved and when.
+what was saved and when. **Lock** makes a memory private (🔒): the AI only sees it when you ask
+about that topic. Money and health memories are locked automatically.
+At the top, **Get to know me** is the onboarding interview: You, Family, Work, Hobbies and
+interests, Goals, Home and car (each **Start** opens a chat), plus Money and an optional Health
+part, which are private forms saved on the computer and never asked in chat. Each part can be
+skipped or redone. Every six months a reminder asks what's changed (the about-you skill).
 
 ## Skills
 What the assistant knows how to do, and the files behind each skill.
@@ -83,9 +90,13 @@ Connect GitHub in Settings > Connectors first so pushes work.
 
 ## Settings
 Every option, grouped: General, Appearance, Notifications, People and dates, Meals and
-groceries, Calendar reminders, Models and spending, Memory, Backups, Coding agents, plus
+groceries, Calendar reminders, Models and spending, Privacy, Memory, Backups, Coding agents, plus
 **Connectors** (OpenRouter, Skylight, Google). Google's card has **Change calendars** to pick
 which Google calendars the app reads.
+**Privacy** has "Only use AI providers that keep nothing" (on: requests go only to providers with
+zero data retention that don't train on them), "Block passwords, card and account numbers" (on),
+a check that each model is offered that way (with a suggested model if not), and a list of what
+leaves the computer. Network backups ask for an encryption passphrase in their setup wizard.
 
 ## Starting and stopping
 - It starts at login and opens its window. To open it again: run `./start-assistant.sh`

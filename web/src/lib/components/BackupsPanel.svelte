@@ -126,7 +126,10 @@
 		<div class="row head"><h3>Network folder</h3></div>
 		{#if info.network}
 			<p><strong>{info.network.location}</strong>{#if info.network.user}<span class="muted">&nbsp;· as {info.network.user}</span>{/if}</p>
-			<p class="small muted">Every backup is copied here too. It keeps the nightly backups plus weekly and monthly ones (how many is set above).</p>
+			<p class="small muted">Every backup is copied here too, 🔒 encrypted with your passphrase. It keeps the nightly backups plus weekly and monthly ones (how many is set above).</p>
+			{#if !info.network.encrypted}
+				<p class="bad" role="alert">Network backups are encrypted now, and no passphrase is set, so nothing is being copied there. Choose Change to pick one.</p>
+			{/if}
 			<div class="row">
 				<button disabled={!!busy} onclick={test}>{busy === 'test' ? 'Testing…' : 'Test'}</button>
 				<button disabled={!!busy} onclick={() => (wizard = true)}>Change</button>
@@ -167,7 +170,7 @@
 {/if}
 
 {#if wizard}
-	<BackupNetworkDialog current={info?.network as any} onclose={() => (wizard = false)} onsaved={load} />
+	<BackupNetworkDialog current={info?.network as any} hasPassphrase={!!info?.network?.encrypted} onclose={() => (wizard = false)} onsaved={load} />
 {/if}
 
 {#if confirmRestore}

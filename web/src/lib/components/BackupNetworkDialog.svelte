@@ -6,7 +6,7 @@
 
 	type Kind = 'smb' | 'nfs' | 'sftp';
 	type Config = { kind: Kind; server: string; share: string; folder: string; user: string; domain: string; port: number | null };
-	let { current = null, onclose, onsaved }: { current?: Config | null; onclose: () => void; onsaved: () => void } = $props();
+	let { current = null, hasPassphrase = false, onclose, onsaved }: { current?: Config | null; hasPassphrase?: boolean; onclose: () => void; onsaved: () => void } = $props();
 
 	const KINDS: { kind: Kind; title: string; body: string }[] = [
 		{ kind: 'smb', title: 'SMB (Windows file sharing)', body: 'Most NAS boxes (Synology, QNAP, TrueNAS), Windows PCs, and Macs with file sharing on. Pick this if you are not sure.' },
@@ -26,7 +26,9 @@
 		user: current?.user ?? '',
 		domain: current?.domain ?? 'WORKGROUP',
 		port: current?.port ? String(current.port) : '',
-		password: ''
+		password: '',
+		passphrase: '',
+		passphrase2: ''
 	});
 	let busy = $state(false);
 	let result = $state<{ ok: boolean; message: string; freeBytes?: number | null; newServer?: boolean } | null>(null);
@@ -44,10 +46,14 @@
 	const config = () => ({ kind: form.kind, server: form.server, share: form.share, folder: form.folder, user: form.user, domain: form.domain, port: form.port });
 
 	async function save(trustNewServer = false) {
+		if (form.passphrase !== form.passphrase2) {
+			result = { ok: false, message: "The two passphrases don't match. Type it again in both boxes." };
+			return;
+		}
 		busy = true;
 		result = null;
 		try {
-			result = await api.post('/api/backups/network', { config: config(), password: form.password, trustNewServer });
+			result = await api.post('/api/backups/network', { config: config(), password: form.password, trustNewServer, passphrase: form.passphrase });
 			if (result?.ok) onsaved();
 		} catch (e) {
 			result = { ok: false, message: (e as Error).message };
@@ -116,6 +122,21 @@
 					</div>
 					<p class="small muted hint">The password is kept in this computer's keyring, never in backups.</p>
 				{/if}
+				<fieldset class="phrase">
+					<legend>🔒 Encryption passphrase</legend>
+					<p class="small muted hint">Backups are encrypted with this before they leave this computer, so nobody with access to that folder can read them. You'll need it to restore one on a new computer: write it down somewhere safe. It's kept in this computer's keyring.</p>
+					<div class="row two">
+						<div>
+							<label for="bk-phrase">Passphrase</label>
+							<input id="bk-phrase" type="password" required={!hasPassphrase} minlength="8" bind:value={form.passphrase} autocomplete="new-password" placeholder={hasPassphrase ? 'Leave empty to keep the saved one' : 'At least 8 characters'} />
+						</div>
+						<div>
+							<label for="bk-phrase2">Type it again</label>
+							<input id="bk-phrase2" type="password" required={!hasPassphrase || !!form.passphrase} bind:value={form.passphrase2} autocomplete="new-password" />
+						</div>
+					</div>
+					{#if hasPassphrase && form.passphrase}<p class="small hint">Backups already there keep the old passphrase. Only new ones use this one.</p>{/if}
+				</fieldset>
 				<button type="button" class="link small" onclick={() => (showMore = !showMore)} aria-expanded={showMore}>{showMore ? 'Fewer options' : 'More options'}</button>
 				{#if showMore}
 					<div class="row two">
@@ -166,6 +187,8 @@
 	.two { align-items: flex-start; }
 	.two > div { flex: 1; min-width: 0; }
 	.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; align-self: flex-start; }
+	.phrase { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.6rem 0.8rem; margin: 0; }
+	.phrase legend { font-weight: 600; padding: 0 0.3rem; }
 	.result { border-left: 4px solid var(--danger); background: var(--surface-2); border-radius: var(--radius-sm); padding: 0.6rem 0.8rem; }
 	.result.ok { border-left-color: var(--ok); }
 	.result p { margin: 0 0 0.3rem; }

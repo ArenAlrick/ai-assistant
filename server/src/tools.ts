@@ -7,6 +7,8 @@ import { plainError, type CalendarEvent } from "./skylight.ts";
 import { localDate } from "./time.ts";
 import { HOME_ID } from "./spaces.ts";
 import { QUESTIONS } from "./meal-prefs.ts";
+import { SECTIONS } from "./about-you.ts";
+import { SecretError } from "./memory.ts";
 
 /** The list a tool call means: what it named, else this space's first list (Home: the weekly groceries). */
 function pickList(ctx: Ctx, ref: string | undefined, createIfMissing?: string): string {
@@ -34,7 +36,8 @@ const listLabel = (ctx: Ctx, key: string) => {
   return `${l.title}${sp && sp.id !== HOME_ID ? ` (${sp.name})` : ""}`;
 };
 
-type Ctx = { app: App; conversationId: number; saved: { id: number; content: string; action: string }[]; spaceId?: number };
+/** userText: the user's message this turn (private memories are only found when it's about them). */
+type Ctx = { app: App; conversationId: number; saved: { id: number; content: string; action: string }[]; spaceId?: number; userText?: string };
 type Handler = (args: any, ctx: Ctx) => string | Promise<string>;
 
 const str = (description: string) => ({ type: "string", description });
@@ -51,24 +54,48 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
         kind: { type: "string", enum: ["fact", "preference", "plan"] },
         importance: { type: "number", description: "0.1 trivia ... 0.5 useful ... 0.9 must never forget" },
         general: { type: "boolean", description: "In a space's chat: true if this is about life in general rather than this space. Ignored in the main chat." },
+        private: { type: "boolean", description: "true when the user says to keep it private, or it's sensitive (money, health, relationships, anything they wouldn't want repeated). Money and health facts become private automatically." },
       }, required: ["content", "subject"] },
     },
-    run: ({ content, subject, kind, importance, general }, ctx) => {
+    run: ({ content, subject, kind, importance, general, private: priv }, ctx) => {
       const s = ctx.app.settings.get().memory;
       if (!s.autoSave) return "Not saved: automatic saving is off in Settings > Memory. Ask the user if they want it saved.";
       const blocked = s.neverStore.find((t) => content.toLowerCase().includes(t.toLowerCase()));
       if (blocked) return `Not saved: the user asked never to store anything about "${blocked}".`;
       const spaceId = ctx.spaceId && ctx.spaceId !== HOME_ID && !general ? ctx.spaceId : null;
-      const { memory, action } = ctx.app.memory.save({ content, subject, kind, importance, spaceId }, ctx.conversationId);
+      let res;
+      try {
+        res = ctx.app.memory.save({ content, subject, kind, importance, spaceId, ...(priv ? { private: true } : {}) }, ctx.conversationId);
+      } catch (e) {
+        if (e instanceof SecretError) return `${e.message} Tell the user it wasn't saved, and save the rest without it if useful.`;
+        throw e;
+      }
+      const { memory, action } = res;
       ctx.saved.push({ id: memory.id, content: memory.content, action });
-      return `${action} memory #${memory.id}`;
+      return `${action} memory #${memory.id}${memory.private ? " (private)" : ""}`;
     },
   },
   {
     def: { name: "search_memory", description: "Search long-term memory for anything not already in context.", parameters: { type: "object", properties: { query: str("Words to search for") }, required: ["query"] } },
     run: ({ query }, ctx) => {
-      const hits = ctx.app.memory.search(query, 15);
+      const hits = ctx.app.memory.forModel(ctx.app.memory.search(query, 15), ctx.userText ?? "");
       return hits.length ? hits.map((m) => `#${m.id} [${m.subject}] ${m.content}`).join("\n") : "No matching memories.";
+    },
+  },
+  {
+    def: {
+      name: "update_interview",
+      description: "Mark a section of the \"Get to know me\" interview done when you've covered it, or skipped when the user wants to skip it. Use the about-you skill for the questions.",
+      parameters: { type: "object", properties: {
+        section: { type: "string", enum: SECTIONS.filter((x) => x.mode === "chat").map((x) => x.id) },
+        status: { type: "string", enum: ["done", "skipped", "todo"] },
+      }, required: ["section", "status"] },
+    },
+    run: ({ section, status }, ctx) => {
+      const v = ctx.app.aboutYou.mark(String(section), status);
+      ctx.app.events.emit("memory", { action: "interview" });
+      const left = v.sections.filter((x) => x.enabled && x.status === "todo").map((x) => x.title);
+      return `Marked ${section} ${status}. ${v.done} of ${v.total} sections done.${left.length ? ` Left: ${left.join(", ")}.` : " All done."}`;
     },
   },
   {
