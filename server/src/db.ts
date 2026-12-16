@@ -225,6 +225,44 @@ export const MIGRATIONS: string[] = [
     failures INTEGER NOT NULL DEFAULT 0
   );
   `,
+  // 6: Coding team jobs and their activity log
+  `
+  CREATE TABLE agent_jobs (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    request TEXT NOT NULL,
+    project TEXT NOT NULL,                    -- project folder, or "new:<name>" until it's created
+    new_project INTEGER NOT NULL DEFAULT 0,
+    branch TEXT NOT NULL DEFAULT '',
+    base_branch TEXT NOT NULL DEFAULT '',
+    workdir TEXT NOT NULL DEFAULT '',         -- the job's scratch copy (git worktree)
+    status TEXT NOT NULL DEFAULT 'queued',    -- queued | working | waiting | ready | pushed | done | failed | cancelled | interrupted
+    phase TEXT NOT NULL DEFAULT '',           -- plan | build | approve
+    plan TEXT NOT NULL DEFAULT '[]',
+    plan_summary TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    pending TEXT,                             -- JSON question or approval the job is waiting on
+    round INTEGER NOT NULL DEFAULT 0,
+    budget_usd REAL NOT NULL,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    feedback TEXT NOT NULL DEFAULT '',
+    warning TEXT,
+    pr_url TEXT,
+    repo_url TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE agent_log (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES agent_jobs(id) ON DELETE CASCADE,
+    at TEXT NOT NULL,
+    role TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL
+  );
+  CREATE INDEX agent_log_job ON agent_log(job_id, id);
+  `,
 ];
 
 export type Row = Record<string, any>;

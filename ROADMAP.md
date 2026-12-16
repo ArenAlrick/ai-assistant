@@ -12,7 +12,7 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 |---|---|---|---|
 | 4 | Calendar tab: Google events ([#14](https://github.com/ArenAlrick/ai-assistant/pull/14)) | 🔨 | Google Calendar events next to the Skylight events, each with a dot in its calendar's color and the calendar's name. An event on both calendars shows once. Google and Skylight on/off chips (remembered). "Show 2 more weeks" button. Click an event for its details and an "Open in Google Calendar" link. View only. Builds on 3. |
 | 5 | iPhone access ([#13](https://github.com/ArenAlrick/ai-assistant/pull/13)) | 🔨 | Reach the app from your iPhone through Tailscale (private to your devices), with a 6-digit PIN sign-in that lasts 90 days. Guided setup with a QR code in Settings > Connectors > iPhone, and a list of signed-in phones to sign out. Add to Home Screen. Reminders as iPhone notifications with a count on the icon. Connectors, the PIN and backups stay on the computer. |
-| 7 | Coding agents | ⏭️ | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
+| 7 | Coding agents ([#15](https://github.com/ArenAlrick/ai-assistant/pull/15)) | 🔨 | A team of agents on the Agents tab that work in any language, using your local git and GitHub sign-in. They ask before every push and pull request. |
 
 ## Later
 

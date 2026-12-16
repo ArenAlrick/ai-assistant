@@ -32,7 +32,10 @@ export const app = $state({
 	/** The phone needs its PIN before anything else loads. */
 	needsPin: false,
 	/** Signed-in phones changed (sign-ins, sign-outs, notifications turned on). */
-	phonesVersion: 0
+	phonesVersion: 0,
+	agentsVersion: 0,
+	/** Coding jobs waiting on you (a question, or approval to push or open a pull request). */
+	agentsNeedYou: 0
 });
 
 /** True when running as the Home Screen app (not a Safari tab). */
@@ -43,6 +46,23 @@ export function updateBadge() {
 	const n = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
 	if (!n.setAppBadge) return;
 	(app.nudges.length ? n.setAppBadge(app.nudges.length) : n.clearAppBadge!()).catch(() => {});
+}
+
+const NEEDS_YOU = ['waiting', 'ready', 'pushed'];
+let agentsTimer: ReturnType<typeof setTimeout> | null = null;
+/** Recount coding jobs that need you (debounced: jobs change often while they run). */
+export function refreshAgents() {
+	app.agentsVersion++;
+	if (agentsTimer) return;
+	agentsTimer = setTimeout(async () => {
+		agentsTimer = null;
+		try {
+			const jobs: { status: string }[] = await api.get('/api/agents/jobs');
+			app.agentsNeedYou = jobs.filter((j) => NEEDS_YOU.includes(j.status)).length;
+		} catch {
+			/* offline; next event retries */
+		}
+	}, 400);
 }
 
 export async function refreshSpaces() {
@@ -120,6 +140,7 @@ export async function boot() {
 		colorListener = true;
 		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
 	}
+	refreshAgents();
 	stopEvents?.();
 	stopEvents = subscribe({
 		nudge: (n: Nudge) => {
@@ -142,6 +163,8 @@ export async function boot() {
 		plans: () => app.plansVersion++,
 		spaces: () => refreshSpaces(),
 		meals: () => app.mealsVersion++,
+		agents: () => refreshAgents(),
+		'agents-log': () => app.agentsVersion++,
 		connectors: async () => (app.connectors = (await api.get('/api/bootstrap')).connectors),
 		'connector-return': (d: { id: string }) => (app.connectorReturn = { id: d.id, n: app.connectorReturn.n + 1 }),
 		attention: () => {

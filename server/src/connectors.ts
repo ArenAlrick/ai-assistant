@@ -1,6 +1,7 @@
 // Connectors: every outside service plugs in here. Each one describes a step-by-step setup the UI
 // renders as a wizard, plus status, test and disconnect. "Switch account" runs the setup again; the
 // old account stays in place until the new one is verified.
+import { ghLogout, ghStatus, startDeviceLogin, type DeviceLogin, type GhStatus } from "./agents/github.ts";
 import type { Db } from "./db.ts";
 import { nowIso } from "./db.ts";
 import { OpenRouter } from "./llm/openrouter.ts";
@@ -95,7 +96,7 @@ class OpenRouterConnector implements Connector {
       const ids = new Set(models.map((m) => m.id));
       const s = this.settings.get().models;
       const fixes: Record<string, string> = {};
-      for (const job of ["chat", "planning", "coding", "memory"] as const) {
+      for (const job of ["chat", "planning", "coding", "codingLead", "codingTester", "codingReviewer", "memory"] as const) {
         if (!ids.has(s[job])) fixes[`models.${job}`] = ids.has(DEFAULT_MODEL) ? DEFAULT_MODEL : FALLBACK_MODEL;
       }
       if (Object.keys(fixes).length) {
@@ -429,6 +430,85 @@ class GoogleConnector implements Connector {
 }
 
 /** A card for a connector that ships in a later update, so the screen shows the whole plan. */
+/** GitHub through the GitHub CLI, for the coding team's pushes and pull requests. */
+export class GitHubConnector implements Connector {
+  id = "github";
+  name = "GitHub";
+  description = "Lets the coding team push its branches and open pull requests, always after you approve. Uses the GitHub CLI's sign-in on this computer.";
+  available = true;
+  private ops: GitHubConnectorOps;
+  private onChange: () => void;
+  private login: DeviceLogin | null = null;
+  private cached: { at: number; status: ConnectorStatus } | null = null;
+  constructor(ops: GitHubConnectorOps, onChange: () => void) {
+    this.ops = ops;
+    this.onChange = onChange;
+  }
+  steps(): WizardStep[] {
+    const steps: WizardStep[] = [{
+      id: "start",
+      title: "Sign in to GitHub",
+      body: "You'll get a one-time code to enter on GitHub's website. The sign-in is kept by the GitHub CLI on this computer (the same one `git` uses), not in the app.\n\nIf you're already signed in to the GitHub CLI, this just confirms it.",
+      submitLabel: "Get a code",
+    }];
+    if (this.login) steps.push({
+      id: "code",
+      title: "Enter this code on GitHub",
+      body: `Your code: **${this.login.code}**\n\nOpen GitHub's device page, enter the code, and approve. Then come back and choose **I've approved it**.`,
+      link: { label: "Open github.com/login/device", url: this.login.url },
+      submitLabel: "I've approved it",
+    });
+    return steps;
+  }
+  async submit(stepId: string): Promise<SubmitResult> {
+    if (stepId === "start") {
+      const st = await this.ops.status();
+      if (!st.installed) return { error: st.error ?? "The GitHub CLI isn't installed. Run ./setup.sh again." };
+      if (st.signedIn) return this.finish(st.login);
+      try {
+        this.login = await this.ops.startLogin();
+      } catch (e) {
+        return { error: (e as Error).message };
+      }
+      return { next: "code", steps: this.steps() };
+    }
+    if (stepId === "code") {
+      if (!this.login) return { error: "Start again to get a new code." };
+      const r = await Promise.race([this.login.finished, new Promise<null>((ok) => setTimeout(() => ok(null), 8000))]);
+      if (!r) return { error: "GitHub hasn't confirmed yet. Finish approving in the browser, then try again." };
+      this.login = null;
+      if (!r.ok) return { error: "GitHub sign-in didn't finish. Start again for a new code." };
+      return this.finish((await this.ops.status()).login);
+    }
+    return { error: "Unknown step." };
+  }
+  private finish(login?: string): SubmitResult {
+    this.cached = null;
+    this.onChange();
+    return { done: true, message: `Connected to GitHub${login ? ` as ${login}` : ""}. The coding team still asks before every push and pull request.` };
+  }
+  async status(): Promise<ConnectorStatus> {
+    if (this.cached && Date.now() - this.cached.at < 60_000) return this.cached.status;
+    const st = await this.ops.status();
+    const status: ConnectorStatus = st.signedIn ? { connected: true, account: st.login, detail: "Used by the coding team" } : { connected: false, detail: st.error };
+    this.cached = { at: Date.now(), status };
+    return status;
+  }
+  async test(): Promise<ConnectorStatus> {
+    this.cached = null;
+    const s = await this.status();
+    return s.connected ? { ...s, detail: "Working: signed in to GitHub.", checkedAt: nowIso() } : { ...s, error: s.detail ?? "Not signed in.", checkedAt: nowIso() };
+  }
+  async disconnect(): Promise<void> {
+    await this.ops.logout();
+    this.cached = null;
+    this.onChange();
+  }
+}
+
+export type GitHubConnectorOps = { status: () => Promise<GhStatus>; startLogin: () => Promise<DeviceLogin>; logout: () => Promise<void> };
+export const defaultGitHubOps: GitHubConnectorOps = { status: ghStatus, startLogin: startDeviceLogin, logout: ghLogout };
+
 class PlannedConnector implements Connector {
   available = false;
   id: string;
@@ -448,7 +528,7 @@ class PlannedConnector implements Connector {
   async disconnect() {}
 }
 
-export type SkylightDeps = { auth: SkylightAuth; fetch: Fetch; sync: SkylightSync };
+export type SkylightDeps = { auth: SkylightAuth; fetch: Fetch; sync: SkylightSync; github?: GitHubConnectorOps };
 
 export class ConnectorRegistry {
   readonly all: Connector[];
@@ -458,6 +538,7 @@ export class ConnectorRegistry {
       new SkylightConnector(db, secrets, skylight.auth, skylight.fetch, skylight.sync, onKeyChange),
       new GoogleConnector(google, onKeyChange),
       iphone,
+      new GitHubConnector(skylight.github ?? defaultGitHubOps, onKeyChange),
     ];
   }
   get(id: string): Connector {

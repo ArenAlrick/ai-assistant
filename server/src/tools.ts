@@ -334,6 +334,37 @@ const defs: { def: ToolDef["function"]; run: Handler }[] = [
     },
   },
   {
+    def: {
+      name: "start_coding_job",
+      description: "Hand coding work to the coding team (shown on the Agents tab). Read the coding-team skill first. The team plans, codes, tests and reviews on its own branch, then waits for the user's OK before pushing or opening a pull request.",
+      parameters: { type: "object", properties: {
+        request: str("What to build or fix, in the user's words plus any details they gave"),
+        project: str("Project name or folder from list_coding_projects"),
+        new_project: str("Name for a brand-new project instead of an existing one"),
+      }, required: ["request"] },
+    },
+    run: ({ request, project, new_project }, ctx) => {
+      const j = ctx.app.agents.create({ request, project, newProject: new_project });
+      const ahead = ctx.app.agents.list().filter((x) => x.status === "queued" && x.id < j.id).length;
+      return `Started coding job #${j.id} in ${new_project ? `a new project "${new_project}"` : j.projectName}.${ahead ? ` ${ahead} job(s) are ahead of it.` : ""} Progress, questions and approvals are on the Agents tab.`;
+    },
+  },
+  {
+    def: { name: "list_coding_projects", description: "List the projects the coding team may work on.", parameters: { type: "object", properties: {} } },
+    run: (_a, ctx) => {
+      const p = ctx.app.agents.projects();
+      return p.length ? p.map((x) => `- ${x.name}: ${x.path}`).join("\n") : `No git projects in the allowed folders (${ctx.app.settings.get().agents.folders.join(", ")}). Offer to start a new project, or add a folder in Settings > Coding agents.`;
+    },
+  },
+  {
+    def: { name: "coding_jobs", description: "See the coding team's recent jobs and what each is waiting on.", parameters: { type: "object", properties: {} } },
+    run: (_a, ctx) => {
+      const jobs = ctx.app.agents.list(10);
+      if (!jobs.length) return "No coding jobs yet.";
+      return jobs.map((j) => `- #${j.id} ${j.title} [${j.projectName}]: ${j.status}${j.pending ? ` (waiting: ${j.pending.text})` : ""}${j.prUrl ? ` ${j.prUrl}` : ""}${j.error ? ` error: ${j.error}` : ""} ($${j.costUsd.toFixed(2)})`).join("\n");
+    },
+  },
+  {
     def: { name: "read_skill", description: "Read a skill's instructions (SKILL.md) or one of its reference files before doing that kind of task.", parameters: { type: "object", properties: { name: str("Skill name"), file: str("Optional file inside the skill, default SKILL.md") }, required: ["name"] } },
     run: ({ name, file }, ctx) => ctx.app.skills.read(name, file ?? "SKILL.md"),
   },

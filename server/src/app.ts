@@ -1,9 +1,10 @@
 // Wires every part together and runs the scheduler: one timer that sleeps until the next reminder
 // is due (at most an hour), so the idle cost is near zero.
+import { CodingTeam, type GitHubOps } from "./agents/team.ts";
 import { Assistant } from "./assistant.ts";
 import { applyPendingRestore, Backups, type ShareFactory } from "./backup.ts";
 import { PORT, PROFILE_PATH } from "./config.ts";
-import { ConnectorRegistry } from "./connectors.ts";
+import { ConnectorRegistry, type GitHubConnectorOps } from "./connectors.ts";
 import { Db, nowIso } from "./db.ts";
 import { mealPlanEmail, groceryEmail } from "./email.ts";
 import { EventHub } from "./events.ts";
@@ -42,7 +43,7 @@ import { Push, type PushSender } from "./push.ts";
 import { RemoteAccess } from "./remote.ts";
 import { Tailscale, type TailscaleCli } from "./tailscale.ts";
 import { Spending } from "./usage.ts";
-import { addDays, localDate, localParts, hhmmToMinutes, weekday, ymdStr } from "./time.ts";
+import { addDays, inQuietHours, localDate, localParts, hhmmToMinutes, weekday, ymdStr } from "./time.ts";
 
 export type AppOptions = {
   /** Test seams for iPhone access: the tailscale command and the push sender. */
@@ -58,6 +59,10 @@ export type AppOptions = {
   /** Test seams for Skylight: its sign-in functions and the fetch used for its API. */
   skylightAuth?: SkylightAuth;
   skylightFetch?: Fetch;
+  /** Test seams for the coding team: GitHub actions and where scratch copies go. */
+  agentsGithub?: GitHubOps;
+  agentsWorkRoot?: string;
+  githubConnector?: GitHubConnectorOps;
   /** Restarts the service after a restore is staged; returns false if it can't (then you restart it). */
   restart?: () => boolean;
   /** Test seam: how network folders are reached (gvfs by default). */
@@ -87,6 +92,7 @@ export class App {
   readonly skylight: SkylightSync;
   readonly google: Google;
   readonly assistant: Assistant;
+  readonly agents: CodingTeam;
   readonly remote: RemoteAccess;
   readonly push: Push;
   readonly tailscale: Tailscale;
@@ -134,9 +140,10 @@ export class App {
     };
     this.remote.onChange(() => this.events.emit("phones", {}));
     this.connectors = new ConnectorRegistry(this.db, this.secrets, this.settings, onConnectorChange, this.llmFactory,
-      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight }, this.google,
+      { auth: skylightAuth, fetch: skylightFetch, sync: this.skylight, github: o.githubConnector }, this.google,
       new IphoneConnector(this.remote, this.tailscale, this.push, onConnectorChange));
     this.assistant = new Assistant(this);
+    this.agents = new CodingTeam(this, { github: o.agentsGithub, workRoot: o.agentsWorkRoot });
     this.mealPlanner = new MealPlanner(this);
     this.backups = new Backups({
       db: this.db, dbPath: o.dbPath, settings: this.settings, secrets: this.secrets, profilePath, shareFactory: o.shareFactory,
@@ -177,10 +184,21 @@ export class App {
     });
   }
 
-  /** Start the scheduler loop. */
+  /** Start the scheduler loop and any coding jobs waiting in line. */
   start(): void {
     this.stopped = false;
     this.wakeScheduler();
+    this.agents.pump();
+  }
+
+  /** A pop-up (and iPhone notification) for something that needs you, held back during quiet hours. The app still shows it. */
+  alert(title: string, body: string, url = "/agents"): void {
+    const s = this.settings.get();
+    if (inQuietHours(new Date(), s.general.timezone, s.notifications.quietStart, s.notifications.quietEnd)) return;
+    if (this.notifyDesktop && s.notifications.desktop) notify(title, body, { appName: s.general.assistantName || "Assistant", sound: s.notifications.sound });
+    if (s.notifications.phonePush && this.push.count()) {
+      void this.push.send({ title, body, url, tag: `alert-${Date.now()}` }).catch((e) => console.error("phone notification failed", e));
+    }
   }
 
   /** Run a scheduler tick now and re-arm the timer for the next due time. */

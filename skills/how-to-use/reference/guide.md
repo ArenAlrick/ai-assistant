@@ -70,7 +70,13 @@ what was saved and when.
 What the assistant knows how to do, and the files behind each skill.
 
 ## Agents
-The coding team (coming in a later update).
+The coding team. Press **New job**, pick a project (or "A new project…"), and describe what you
+want. A Lead plans it, a Coder writes it, a Tester runs the checks and a Reviewer looks it over,
+in a separate copy so your own files never change. Questions from the team show up here (and as
+a pop-up). When it's ready you see a plain summary and choose **Approve push**, **Ask for
+changes**, **Keep it on this computer** or **Discard**; after pushing, **Open pull request**.
+You can also just ask in chat: "have the coding team add dark mode to my recipe app".
+Connect GitHub in Settings > Connectors first so pushes work.
 
 ## Settings
 Every option, grouped: General, Appearance, Notifications, People and dates, Meals and

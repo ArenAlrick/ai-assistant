@@ -114,7 +114,7 @@ export class Assistant {
       `- If a memory below is wrong, fix it with forget_memory plus save_memory.`,
       ``,
       `## Skills`,
-      `Before planning meals, managing the grocery list, planning an occasion, changing settings, explaining the app, or creating a skill, call read_skill for the matching skill and follow it.`,
+      `Before planning meals, managing the grocery list, planning an occasion, changing settings, explaining the app, creating a skill, or handing off coding work, call read_skill for the matching skill and follow it.`,
       a.skills.index(),
       ``,
       `## Right now`,
