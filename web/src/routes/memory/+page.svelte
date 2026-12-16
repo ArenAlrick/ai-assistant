@@ -2,8 +2,9 @@
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { app, toast } from '#lib/state.svelte.ts';
+	import AboutYouCard from '#lib/components/AboutYouCard.svelte';
 
-	type Mem = { id: number; kind: string; subject: string; content: string; importance: number; pinned: boolean; source: string; updatedAt: string };
+	type Mem = { id: number; kind: string; subject: string; content: string; importance: number; pinned: boolean; source: string; updatedAt: string; private: boolean };
 	let q = $state('');
 	let mems = $state<Mem[]>([]);
 	let log = $state<any[]>([]);
@@ -36,24 +37,37 @@
 		await api.patch(`/api/memory/${m.id}`, { pinned: !m.pinned });
 		load();
 	}
-	async function saveEdit(m: Mem) {
-		await api.patch(`/api/memory/${m.id}`, { content: draft });
-		editing = null;
+	async function togglePrivate(m: Mem) {
+		await api.patch(`/api/memory/${m.id}`, { private: !m.private });
+		toast(m.private ? 'Now a normal memory: the AI sees it when it matters.' : 'Now private: the AI only sees it when you ask about it.');
 		load();
+	}
+	async function saveEdit(m: Mem) {
+		try {
+			await api.patch(`/api/memory/${m.id}`, { content: draft });
+			editing = null;
+			load();
+		} catch (e) {
+			toast((e as Error).message);
+		}
 	}
 	async function remove(m: Mem) {
 		await api.del(`/api/memory/${m.id}`);
 		toast('Deleted', async () => {
-			await api.post('/api/memory', { content: m.content, subject: m.subject, kind: m.kind, importance: m.importance, pinned: m.pinned });
+			await api.post('/api/memory', { content: m.content, subject: m.subject, kind: m.kind, importance: m.importance, pinned: m.pinned, private: m.private });
 			load();
 		});
 		load();
 	}
 	async function add() {
 		if (!adding.content.trim()) return;
-		await api.post('/api/memory', adding);
-		adding = { content: '', subject: '' };
-		load();
+		try {
+			await api.post('/api/memory', adding);
+			adding = { content: '', subject: '' };
+			load();
+		} catch (e) {
+			toast((e as Error).message);
+		}
 	}
 </script>
 
@@ -67,6 +81,8 @@
 	</div>
 
 	{#if view === 'all'}
+		<AboutYouCard />
+		<p class="small muted legend">🔒 Private memories (money, health, or ones you lock) only go to the AI when you ask about that topic. Everything here is stored on this computer.</p>
 		<form class="row" onsubmit={(e) => { e.preventDefault(); load(); }}>
 			<input type="search" placeholder="Search memories" bind:value={q} aria-label="Search memories" oninput={() => load()} />
 		</form>
@@ -83,8 +99,9 @@
 									<button type="button" class="ghost" onclick={() => (editing = null)}>Cancel</button>
 								</form>
 							{:else}
-								<span class="text">{m.content} <span class="chip small">{m.kind}</span></span>
+								<span class="text">{#if m.private}<span class="lock" title="Private: only sent to the AI when you ask about this">🔒</span> {/if}{m.content} <span class="chip small">{m.kind}</span></span>
 								<span class="row acts">
+									<button class="ghost small" onclick={() => togglePrivate(m)} title={m.private ? 'Let the AI see this whenever it is relevant' : 'Only send this to the AI when you ask about it'}>{m.private ? 'Unlock' : 'Lock'}</button>
 									<button class="ghost small" onclick={() => togglePin(m)}>{m.pinned ? 'Unpin' : 'Pin'}</button>
 									<button class="ghost small" onclick={() => { editing = m.id; draft = m.content; }}>Edit</button>
 									<button class="ghost small danger" onclick={() => remove(m)}>Delete</button>
@@ -124,4 +141,6 @@
 	.edit { flex: 1; flex-wrap: nowrap; }
 	.add { flex-wrap: nowrap; }
 	.subj { max-width: 14rem; }
+	.legend { margin: 0; }
+	.lock { font-size: 0.9em; }
 </style>

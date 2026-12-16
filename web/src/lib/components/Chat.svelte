@@ -31,7 +31,15 @@
 			input = draft;
 			sessionStorage.removeItem('draft');
 		}
-		load();
+		// "Get to know me" Start buttons open the chat with a first message to send.
+		const queued = sessionStorage.getItem('send');
+		sessionStorage.removeItem('send');
+		load().then(() => {
+			if (queued && !space) {
+				input = queued;
+				send();
+			}
+		});
 		// On a computer, put the cursor in the message box right away. Not on phones, where it would pop up the keyboard.
 		if (matchMedia('(hover: hover) and (pointer: fine)').matches) box?.focus();
 	});

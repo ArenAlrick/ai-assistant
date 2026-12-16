@@ -272,6 +272,10 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE spaces ADD COLUMN budget TEXT NOT NULL DEFAULT '';
   `,
+  // 9: Private memories (money, health, or flagged by hand) only go to the AI when a message is about them.
+  `
+  ALTER TABLE memories ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export type Row = Record<string, any>;

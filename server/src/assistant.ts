@@ -7,6 +7,7 @@ import { LlmError, OpenRouter, type ChatMessage } from "./llm/openrouter.ts";
 import { localParts, localDate } from "./time.ts";
 import { runTool, TOOL_DEFS } from "./tools.ts";
 import { HOME_ID } from "./spaces.ts";
+import { describeRemoved, findSecrets } from "./privacy.ts";
 
 const MAX_TOOL_ROUNDS = 8;
 
@@ -48,7 +49,7 @@ export class Assistant {
   }
 
   /** What the assistant knows about spaces: everything in the current one, a summary of the rest. */
-  private spacesPrompt(spaceId: number): string {
+  private spacesPrompt(spaceId: number, userText: string): string {
     const a = this.app;
     const groups = a.listsBySpace();
     const items = (key: string) => a.lists.items(key).map((i) => i.text).join(", ") || "(empty)";
@@ -73,7 +74,7 @@ export class Assistant {
       ].join("\n");
     }
     const mine = (groups.find((g) => g.space.id === here.id)?.lists ?? []).map((l) => `- list "${l.key}" ${l.title}: ${items(l.key)}`).join("\n");
-    const notes = a.memory.list({ spaceId: here.id, limit: 40 }).map((m) => `- #${m.id} ${m.content}`).join("\n");
+    const notes = a.memory.forModel(a.memory.list({ spaceId: here.id, limit: 40 }), userText).map((m) => `- #${m.id} ${m.content}`).join("\n");
     return [
       `## You're chatting inside the space "${here.name}"`,
       `${here.date ? `Date: ${here.date}. ` : ""}${here.description}`,
@@ -112,6 +113,13 @@ export class Assistant {
       `- When ${userName} tells you something durable (a preference, a fact about family, a routine, a decision), call save_memory right away. They see each save.`,
       `- Never save passwords, card numbers, or anything about: ${s.memory.neverStore.join(", ") || "(no blocked topics)"}.`,
       `- If a memory below is wrong, fix it with forget_memory plus save_memory.`,
+      `- Some memories are private (money, health, or marked by ${userName}). They only appear below when the message is about them. Use them to answer, but never copy them into lists, notes in spaces, emails or anything sent to Skylight, and don't bring them up unprompted.`,
+      `- Text like "[removed card number]" means a secret was taken out on this computer before the message reached you. Don't ask for it again.`,
+      ``,
+      `## Getting to know ${userName}`,
+      `The "Get to know me" interview (skill about-you) fills memory with a picture of ${userName} and their family. Sections:`,
+      a.aboutYou.promptSummary(),
+      `When ${userName} asks to do a section, read the about-you skill and follow it. Money and Health are private forms on the Memory tab: never ask those questions in chat; point there instead.`,
       ``,
       `## Skills`,
       `Before planning meals, managing the grocery list, planning an occasion, changing settings, explaining the app, creating a skill, or handing off coding work, call read_skill for the matching skill and follow it.`,
@@ -132,7 +140,7 @@ export class Assistant {
       `## Weekly grocery list (Home)`,
       grocery || "(empty)",
       ``,
-      this.spacesPrompt(spaceId),
+      this.spacesPrompt(spaceId, userText),
       ``,
       `## Relevant memories`,
       memories || "(none yet)",
@@ -153,6 +161,9 @@ export class Assistant {
     const saved: ChatResult["saved"] = [];
     const key = await a.secrets.get("openrouter_api_key");
     const userMsg: ChatMessage = { role: "user", content: opts.nudgeId ? `(Replying to your reminder #${opts.nudgeId}) ${text}` : text };
+    // The privacy guard takes secrets out of every request; say so, so it isn't a surprise.
+    const secrets = a.settings.get().privacy.blockSecrets ? [...new Set(findSecrets(text).map((h) => h.label))] : [];
+    const secretNote = secrets.length ? `I took ${describeRemoved(secrets)} out of your message before it went to the AI. It's only in your chat history on this computer.` : null;
 
     if (!key) {
       this.store(conversationId, userMsg, text);
@@ -160,9 +171,10 @@ export class Assistant {
       this.store(conversationId, { role: "assistant", content: reply }, reply, { system: true });
       return { conversationId, reply, saved, error: "no_key" };
     }
-    let warning: string | null = null;
+    let warning: string | null = secretNote;
     try {
-      warning = a.spending.check();
+      const spend = a.spending.check();
+      if (spend) warning = warning ? `${warning} ${spend}` : spend;
     } catch (e) {
       const reply = (e as Error).message;
       return { conversationId, reply, saved, error: "cap" };
@@ -188,7 +200,7 @@ export class Assistant {
         }
         this.store(conversationId, res.message);
         for (const call of calls) {
-          const out = await runTool(call.function.name, call.function.arguments, { app: a, conversationId, saved, spaceId });
+          const out = await runTool(call.function.name, call.function.arguments, { app: a, conversationId, saved, spaceId, userText: text });
           const toolMsg: ChatMessage = { role: "tool", tool_call_id: call.id, content: out };
           turnMsgs.push(toolMsg);
           this.store(conversationId, toolMsg);
@@ -231,7 +243,7 @@ export class Assistant {
           model: a.settings.get().models.memory,
           maxTokens: 400,
           messages: [
-            { role: "system", content: "Summarize this conversation in 2-4 sentences for the assistant's long-term memory: what was discussed, decided, and still open. Plain text, no preamble." },
+            { role: "system", content: "Summarize this conversation in 2-4 sentences for the assistant's long-term memory: what was discussed, decided, and still open. Leave out money amounts, account details and health details: just say the topic came up. Plain text, no preamble." },
             { role: "user", content: lines.slice(-20_000) },
           ],
         });

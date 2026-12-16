@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize } from "node:path";
 import type { App } from "./app.ts";
 import { mergeEvents } from "./calendar.ts";
+import { SecretError } from "./memory.ts";
 import { googleError } from "./google.ts";
 import { describeShare } from "./netshare.ts";
 import { SCHEMA } from "./settings.ts";
@@ -202,8 +203,34 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
     return q ? app.memory.search(q, 200) : app.memory.list({ subject: query.get("subject") ?? undefined, kind: query.get("kind") ?? undefined });
   });
   route("GET", "/api/memory/log", () => app.memory.log(200));
-  route("POST", "/api/memory", ({ body }) => app.memory.save({ ...body, source: "app" }).memory);
-  route("PATCH", "/api/memory/:id", ({ params, body }) => app.memory.update(num(params.id), body ?? {}));
+  // A memory with a password or card number in it is refused with a plain 400.
+  const memoryTry = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (e) {
+      if (e instanceof SecretError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  };
+  route("POST", "/api/memory", ({ body }) => memoryTry(() => app.memory.save({ ...body, source: "app" }).memory));
+  route("PATCH", "/api/memory/:id", ({ params, body }) => memoryTry(() => app.memory.update(num(params.id), body ?? {})));
+
+  // --- Get to know me (the onboarding interview) and privacy ---
+  const interviewTry = <T>(fn: () => T): T => {
+    try {
+      return memoryTry(fn);
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, (e as Error).message);
+    }
+  };
+  const interviewChanged = <T>(v: T): T => (app.events.emit("memory", { action: "interview" }), v);
+  route("GET", "/api/about-you", () => app.aboutYou.get());
+  route("POST", "/api/about-you/:id/status", ({ params, body }) => interviewTry(() => interviewChanged(app.aboutYou.mark(params.id, body?.status))));
+  route("POST", "/api/about-you/:id/answers", ({ params, body }) => interviewTry(() => interviewChanged(app.aboutYou.saveForm(params.id, body?.answers ?? {}))));
+  route("POST", "/api/about-you/health", ({ body }) => interviewChanged(app.aboutYou.setHealth(body?.on === true)));
+  route("POST", "/api/about-you/hidden", ({ body }) => interviewChanged(app.aboutYou.setHidden(body?.hidden === true)));
+  route("GET", "/api/privacy", () => app.privacyStatus());
   route("DELETE", "/api/memory/:id", ({ params }) => app.memory.delete(num(params.id)) ?? { ok: false });
 
   // --- meals ---
@@ -420,10 +447,10 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   route("GET", "/api/usage", () => app.spending.thisMonth());
   route("GET", "/api/skills", () => app.skills.list());
   route("GET", "/api/skills/:name", ({ params, query }) => ({ text: app.skills.read(params.name, query.get("file") ?? "SKILL.md") }));
-  route("GET", "/api/backups", () => {
+  route("GET", "/api/backups", async () => {
     const n = app.backups.network();
     return {
-      local: app.backups.listLocal(), network: n ? { ...n, location: describeShare(n) } : null,
+      local: app.backups.listLocal(), network: n ? { ...n, location: describeShare(n), encrypted: await app.backups.hasPassphrase() } : null,
       status: app.backups.status(), freshInstall: app.backups.freshInstall(), restoredAt: app.db.getKv("backups:restoredAt", null),
     };
   });
@@ -437,7 +464,7 @@ export function createHttpServer(app: App, opts: { port: number; webDir: string;
   });
   route("POST", "/api/backups/run", () => app.backups.run());
   route("POST", "/api/backups/network/test", ({ body }) => app.backups.test(body?.config, body?.password, body?.trustNewServer === true));
-  route("POST", "/api/backups/network", ({ body }) => app.backups.saveNetwork(body?.config, body?.password, body?.trustNewServer === true));
+  route("POST", "/api/backups/network", ({ body }) => app.backups.saveNetwork(body?.config, body?.password, body?.trustNewServer === true, body?.passphrase));
   route("DELETE", "/api/backups/network", async () => (await app.backups.removeNetwork(), { ok: true }));
   route("POST", "/api/backups/restore", ({ body }) => {
     const where = body?.where === "network" ? "network" : "local";

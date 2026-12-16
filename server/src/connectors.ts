@@ -91,8 +91,11 @@ class OpenRouterConnector implements Connector {
     const key = await this.secrets.get("openrouter_api_key");
     if (!client && !key) return "";
     try {
-      const models = await (client ?? this.client(key!)).models();
+      const c = client ?? this.client(key!);
+      const models = await c.models();
       this.db.setKv("openrouter:models", { at: nowIso(), models });
+      // Which models a zero-data-retention provider offers (Settings > Privacy checks against it).
+      try { this.db.setKv("openrouter:zdr", { at: nowIso(), ids: await c.zdrModels() }); } catch { /* checked again tomorrow */ }
       const ids = new Set(models.map((m) => m.id));
       const s = this.settings.get().models;
       const fixes: Record<string, string> = {};

@@ -4,6 +4,7 @@
 	import { api } from '#lib/api.ts';
 	import { app } from '#lib/state.svelte.ts';
 	import NudgeCard from '#lib/components/NudgeCard.svelte';
+	import AboutYouCard from '#lib/components/AboutYouCard.svelte';
 
 	let occasions = $state<any[]>([]);
 	let meals = $state<any[]>([]);
@@ -58,6 +59,8 @@
 			</div>
 		</section>
 	{/if}
+
+	<AboutYouCard compact />
 
 	<section class="stack">
 		<h2>Waiting for you</h2>

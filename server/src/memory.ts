@@ -2,17 +2,20 @@
 // importance and recency, so only the few relevant memories go into each request.
 import type { Db, Row } from "./db.ts";
 import { nowIso } from "./db.ts";
+import { autoPrivate, findSecrets, shareable } from "./privacy.ts";
 
 export type Memory = {
   id: number; kind: string; subject: string; content: string; importance: number; pinned: boolean;
   source: string; createdAt: string; updatedAt: string; useCount: number; spaceId: number | null;
+  /** Private memories (money, health, flagged) only go to the AI when a message is about them. */
+  private: boolean;
 };
 
 const STOP = new Set("a an and are as at be but by can do for from has have how i i'm in is it its me my of on or our so that the their them there they this to up us was we what when where which who will with you your".split(" "));
 
 const toMemory = (r: Row): Memory => ({
   id: r.id, kind: r.kind, subject: r.subject, content: r.content, importance: r.importance, pinned: !!r.pinned,
-  source: r.source, createdAt: r.created_at, updatedAt: r.updated_at, useCount: r.use_count, spaceId: r.space_id ?? null,
+  source: r.source, createdAt: r.created_at, updatedAt: r.updated_at, useCount: r.use_count, spaceId: r.space_id ?? null, private: !!r.private,
 });
 
 /** Turn free text into a safe FTS5 OR-query of prefix terms. */
@@ -21,11 +24,23 @@ export function ftsQuery(text: string): string {
   return terms.slice(0, 24).map((t) => `"${t}"*`).join(" OR ");
 }
 
+/** Thrown when a memory would hold a password, card number or the like. */
+export class SecretError extends Error {}
+
 export class MemoryStore {
   private listeners: ((e: { action: string; memory: Memory }) => void)[] = [];
   private db: Db;
-  constructor(db: Db) {
+  private blockSecrets: () => boolean;
+  constructor(db: Db, opts: { blockSecrets?: () => boolean } = {}) {
     this.db = db;
+    this.blockSecrets = opts.blockSecrets ?? (() => true);
+  }
+
+  /** Refuses passwords, Social Security, card and account numbers (Settings > Privacy). */
+  private guard(content: string): void {
+    if (!this.blockSecrets()) return;
+    const hit = findSecrets(content)[0];
+    if (hit) throw new SecretError(`Not saved: it looks like it has a ${hit.label} in it, and those are never kept in memory.`);
   }
 
   onChange(fn: (e: { action: string; memory: Memory }) => void): void {
@@ -46,34 +61,38 @@ export class MemoryStore {
    * Save a memory. If a very similar one exists for the same subject, update it instead of
    * duplicating (the nightly upkeep merges anything this misses).
    */
-  save(input: { content: string; subject?: string; kind?: string; importance?: number; pinned?: boolean; source?: string; spaceId?: number | null }, conversationId?: number): { memory: Memory; action: "saved" | "updated" } {
+  save(input: { content: string; subject?: string; kind?: string; importance?: number; pinned?: boolean; source?: string; spaceId?: number | null; private?: boolean }, conversationId?: number): { memory: Memory; action: "saved" | "updated" } {
     const content = input.content.trim();
     if (!content) throw new Error("empty memory");
+    this.guard(content);
     const subject = (input.subject ?? "").trim();
+    const isPrivate = input.private ?? autoPrivate(subject, content, input.source);
     const dup = this.findDuplicate(content, subject);
     const now = nowIso();
     if (dup) {
-      this.db.run("UPDATE memories SET content=?, importance=MAX(importance, ?), updated_at=?, archived=0 WHERE id=?",
-        content, input.importance ?? dup.importance, now, dup.id);
+      // Once private, a memory stays private unless the user switches it.
+      this.db.run("UPDATE memories SET content=?, importance=MAX(importance, ?), updated_at=?, archived=0, private=MAX(private, ?) WHERE id=?",
+        content, input.importance ?? dup.importance, now, isPrivate ? 1 : 0, dup.id);
       const m = this.get(dup.id)!;
       this.emit("updated", m, conversationId);
       return { memory: m, action: "updated" };
     }
     const id = this.db.run(
-      "INSERT INTO memories(kind, subject, content, importance, pinned, source, created_at, updated_at, space_id) VALUES(?,?,?,?,?,?,?,?,?)",
-      input.kind ?? "fact", subject, content, clamp(input.importance ?? 0.5), input.pinned ? 1 : 0, input.source ?? "chat", now, now, input.spaceId ?? null,
+      "INSERT INTO memories(kind, subject, content, importance, pinned, source, created_at, updated_at, space_id, private) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      input.kind ?? "fact", subject, content, clamp(input.importance ?? 0.5), input.pinned ? 1 : 0, input.source ?? "chat", now, now, input.spaceId ?? null, isPrivate ? 1 : 0,
     ).lastId;
     const m = this.get(id)!;
     this.emit("saved", m, conversationId);
     return { memory: m, action: "saved" };
   }
 
-  update(id: number, patch: Partial<Pick<Memory, "content" | "subject" | "kind" | "importance" | "pinned" | "spaceId">>): Memory {
+  update(id: number, patch: Partial<Pick<Memory, "content" | "subject" | "kind" | "importance" | "pinned" | "spaceId" | "private">>): Memory {
     const cur = this.get(id);
     if (!cur) throw new Error(`no memory ${id}`);
     const next = { ...cur, ...patch };
-    this.db.run("UPDATE memories SET content=?, subject=?, kind=?, importance=?, pinned=?, space_id=?, updated_at=? WHERE id=?",
-      next.content, next.subject, next.kind, clamp(next.importance), next.pinned ? 1 : 0, next.spaceId ?? null, nowIso(), id);
+    if (patch.content !== undefined) this.guard(next.content);
+    this.db.run("UPDATE memories SET content=?, subject=?, kind=?, importance=?, pinned=?, space_id=?, private=?, updated_at=? WHERE id=?",
+      next.content, next.subject, next.kind, clamp(next.importance), next.pinned ? 1 : 0, next.spaceId ?? null, next.private ? 1 : 0, nowIso(), id);
     const m = this.get(id)!;
     this.emit("updated", m);
     return m;
@@ -102,9 +121,11 @@ export class MemoryStore {
     return undefined;
   }
 
-  /** Relevant memories for a request: pinned ones plus the best FTS matches, re-ranked. */
+  /** Relevant memories for a request to the AI: pinned ones plus the best FTS matches, re-ranked.
+   *  Private memories are left out unless `text` (the user's message) is about their topic. */
   recall(text: string, limit = 8): Memory[] {
-    const pinned = this.db.all("SELECT * FROM memories WHERE pinned=1 AND archived=0 ORDER BY importance DESC LIMIT 20").map(toMemory);
+    const ok = (m: Memory) => shareable(m, text);
+    const pinned = this.db.all("SELECT * FROM memories WHERE pinned=1 AND archived=0 ORDER BY importance DESC LIMIT 20").map(toMemory).filter(ok);
     const q = ftsQuery(text);
     let hits: Memory[] = [];
     if (q) {
@@ -119,6 +140,7 @@ export class MemoryStore {
           const score = relevance * (0.6 + 0.8 * r.importance) * (1 / (1 + ageDays / 180));
           return { m: toMemory(r), score };
         })
+        .filter((x) => ok(x.m))
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
         .map((x) => x.m);
@@ -128,6 +150,11 @@ export class MemoryStore {
       this.db.run(`UPDATE memories SET use_count=use_count+1, last_used_at=? WHERE id IN (${ids.map(() => "?").join(",")})`, nowIso(), ...ids);
     }
     return [...pinned, ...hits];
+  }
+
+  /** Memories that may go to the AI with this message (private ones only when it's about them). */
+  forModel(memories: Memory[], messageText: string): Memory[] {
+    return memories.filter((m) => shareable(m, messageText));
   }
 
   search(text: string, limit = 50): Memory[] {

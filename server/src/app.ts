@@ -1,5 +1,6 @@
 // Wires every part together and runs the scheduler: one timer that sleeps until the next reminder
 // is due (at most an hour), so the idle cost is near zero.
+import { AboutYou } from "./about-you.ts";
 import { CodingTeam, type GitHubOps } from "./agents/team.ts";
 import { Assistant } from "./assistant.ts";
 import { applyPendingRestore, Backups, type ShareFactory } from "./backup.ts";
@@ -29,6 +30,7 @@ export type NightChange = {
   restore?: { audience: Audience; day: MealDay | null }[];
 };
 import { MemoryStore } from "./memory.ts";
+import { autoPrivate, checkModels, guardLlm, type PrivacyStatus } from "./privacy.ts";
 import { modelRecipeWriter } from "./recipes.ts";
 import { type Occasion, Occasions } from "./occasions.ts";
 import { Reminders } from "./reminders.ts";
@@ -83,6 +85,7 @@ export class App {
   readonly reminders: Reminders;
   readonly meals: Meals;
   readonly mealPrefs: MealPreferences;
+  readonly aboutYou: AboutYou;
   readonly mealPlanner: MealPlanner;
   readonly skills: Skills;
   readonly spending: Spending;
@@ -97,7 +100,9 @@ export class App {
   readonly push: Push;
   readonly tailscale: Tailscale;
   readonly backups: Backups;
-  readonly llmFactory: (key: string) => OpenRouter;
+  /** Every AI client goes through the privacy guard (Settings > Privacy). The coding team passes
+   *  scrub: false, so code that happens to look like a card number reaches its model unchanged. */
+  readonly llmFactory: (key: string, opts?: { scrub?: boolean }) => OpenRouter;
   private timer: NodeJS.Timeout | null = null;
   private stopped = true; // the scheduler runs only after start()
   private dailyRunning = false;
@@ -110,16 +115,21 @@ export class App {
     const restored = applyPendingRestore(o.dbPath, profilePath); // a restore staged before the last restart
     this.db = new Db(o.dbPath);
     this.secrets = o.secrets;
-    this.llmFactory = o.llmFactory ?? ((k) => new OpenRouter(k));
+    const baseLlm = o.llmFactory ?? ((k: string) => new OpenRouter(k));
     this.notifyDesktop = o.desktopNotifications ?? true;
     this.settings = new SettingsStore(this.db);
-    this.memory = new MemoryStore(this.db);
+    this.llmFactory = (k, opts = {}) => guardLlm(baseLlm(k), {
+      zeroRetention: () => this.settings.get().privacy.zeroRetention,
+      blockSecrets: () => opts.scrub !== false && this.settings.get().privacy.blockSecrets,
+    });
+    this.memory = new MemoryStore(this.db, { blockSecrets: () => this.settings.get().privacy.blockSecrets });
     this.spaces = new Spaces(this.db);
     this.lists = new Lists(this.db);
     this.occasions = new Occasions(this.db, this.settings);
     this.reminders = new Reminders(this.db, this.settings, this.occasions, this.lists);
     this.meals = new Meals(this.db);
     this.mealPrefs = new MealPreferences(this.db, this.memory);
+    this.aboutYou = new AboutYou(this.db, this.memory);
     this.skills = new Skills(o.skillsDir);
     this.spending = new Spending(this.db, this.settings);
     this.events = new EventHub();
@@ -157,6 +167,7 @@ export class App {
 
     if (this.occasions.importProfile(profilePath)) this.events.emit("profile", {});
     this.movePlansToSpaces();
+    this.markPrivateMemories();
 
     this.memory.onChange((e) => this.events.emit("memory", { action: e.action, memory: e.memory }));
     this.lists.onChange((list) => {
@@ -245,6 +256,29 @@ export class App {
     return created;
   }
 
+  /** Once, after updating to private memories: money and health memories saved before become private. */
+  private markPrivateMemories(): void {
+    if (this.db.getKv("privacy:backfilled", false)) return;
+    for (const r of this.db.all("SELECT id, subject, content, source FROM memories WHERE private=0")) {
+      if (autoPrivate(r.subject, r.content, r.source)) this.db.run("UPDATE memories SET private=1 WHERE id=?", r.id);
+    }
+    this.db.setKv("privacy:backfilled", true);
+  }
+
+  /** Settings > Privacy: whether each model is offered by a provider that keeps nothing. */
+  privacyStatus(): PrivacyStatus {
+    const s = this.settings.get();
+    const labels: Record<string, string> = {
+      chat: "Chat", planning: "Planning", memory: "Memory upkeep", codingLead: "Coding team: Lead",
+      coding: "Coding team: Coder", codingTester: "Coding team: Tester", codingReviewer: "Coding team: Reviewer",
+    };
+    const jobs = Object.entries(labels).map(([job, label]) => ({ job, label, model: (s.models as any)[job] as string }));
+    const zdr = this.db.getKv<{ at: string; ids: string[] } | null>("openrouter:zdr", null);
+    const catalog = this.db.getKv<{ models: any[] } | null>("openrouter:models", null)?.models ?? [];
+    const { models, suggestion } = checkModels(jobs, zdr?.ids?.length ? zdr.ids : null, catalog);
+    return { zeroRetention: s.privacy.zeroRetention, checkedAt: zdr?.at ?? null, models, suggestion };
+  }
+
   /** Once a day, at the backup time: backup, memory upkeep, summaries, compaction. */
   private maybeDaily(now = new Date()): void {
     const s = this.settings.get();
@@ -265,6 +299,13 @@ export class App {
     if (b.network) report.networkBackup = b.network;
     if (b.localError || b.networkError) report.backupError = [b.localError, b.networkError].filter(Boolean).join(" ");
     this.backups.checkStale();
+    const checkIn = this.aboutYou.checkInDue();
+    if (checkIn && this.reminders.alert({
+      key: checkIn.key, kind: "about_you",
+      title: "Anything changed?",
+      body: "It's been about six months since we talked about you and the family. Anything new with work, the family, your goals or money? Open Memory > Get to know me, or just tell me here.",
+      priority: 5,
+    })) this.wakeScheduler();
     try { report.summarized = await this.assistant.summarizeClosed(); } catch (e) { report.summaryError = (e as Error).message; }
     report.archived = this.memory.decay();
     report.spacesArchived = this.spaces.autoArchive(ymdStr(localDate(new Date(), this.settings.get().general.timezone)));
