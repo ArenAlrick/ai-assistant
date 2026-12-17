@@ -20,7 +20,7 @@ function setup() {
   occasions.upsertPerson({ name: "Sam", relation: "son", birthday: "01-22" });
   occasions.upsertPerson({ name: "Ava", relation: "daughter", birthday: "02-09" });
   occasions.upsertPerson({ name: "Jo", relation: "wife", birthday: "10-14" });
-  occasions.upsertOccasion({ name: "Wedding anniversary", kind: "anniversary", date: "06-15" });
+  occasions.upsertOccasion({ name: "Wedding anniversary", kind: "anniversary", date: "09-09" });
   return { db, settings, occasions, lists, reminders };
 }
 

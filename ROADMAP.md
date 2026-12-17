@@ -23,7 +23,9 @@ Status: ✅ done · 🔨 in progress · ⏭️ up next · 💡 idea
 
 Ideas waiting for a spot in the order. Ask in chat to add one or to move one up.
 
-_None yet._
+| # | Feature | Status | What it includes |
+|---|---|---|---|
+| 24 | Fit a new install to the household | 💡 | Two more welcome-wizard questions for someone installing the app for the first time. "Who lives with you? Just me, a partner, kids" turns off what doesn't fit: kid-focused holiday reminders and hints (costumes, baskets, "big one for the kids"), the kids' menu in meal planning, and couples' holidays and "sitter" hints. "Which holidays?" offers the US list (with Sweetest Day) or none, to add your own later. Both can be changed later in Settings. |
 
 ## Done
 
