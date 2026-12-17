@@ -47,7 +47,7 @@ before(async () => {
   writeFileSync(profile, JSON.stringify({
     user: { name: "Pat", email: "pat@example.com", timezone: "America/Detroit" },
     people: [{ name: "Sam", relation: "son", birthday: "01-22" }, { name: "Jo", relation: "wife", birthday: "10-14" }],
-    occasions: [{ name: "Wedding anniversary", kind: "anniversary", date: "06-15" }],
+    occasions: [{ name: "Wedding anniversary", kind: "anniversary", date: "09-09" }],
   }));
   app = new App({
     dbPath: join(dir, "a.db"), skillsDir: join(REPO_ROOT, "skills"), secrets: new MemorySecrets(),
